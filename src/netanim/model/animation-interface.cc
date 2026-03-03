@@ -1139,6 +1139,20 @@ AnimationInterface::LteSpectrumPhyRxStart(std::string context, Ptr<const PacketB
 }
 
 void
+AnimationInterface::BleMacTxTrace(std::string context, Ptr<const Packet> p)
+{
+    NS_LOG_FUNCTION(this);
+    return GenericWirelessTxTrace(context, p, AnimationInterface::CSMA);
+}
+
+void
+AnimationInterface::BleMacRxTrace(std::string context, Ptr<const Packet> p)
+{
+    NS_LOG_FUNCTION(this);
+    return GenericWirelessRxTrace(context, p, AnimationInterface::CSMA);
+}
+
+void
 AnimationInterface::CsmaPhyTxBeginTrace(std::string context, Ptr<const Packet> p)
 {
     NS_LOG_FUNCTION(this);
@@ -1604,6 +1618,10 @@ AnimationInterface::ConnectCallbacks()
                             MakeCallback(&AnimationInterface::UanPhyGenTxTrace, this));
     Config::ConnectFailSafe("/NodeList/*/DeviceList/*/$ns3::UanNetDevice/Phy/PhyRxBegin",
                             MakeCallback(&AnimationInterface::UanPhyGenRxTrace, this));
+    Config::ConnectFailSafe("/NodeList/*/DeviceList/*/$ns3::BleNetDevice/MacTx",
+                            MakeCallback(&AnimationInterface::BleMacTxTrace, this));
+    Config::ConnectFailSafe("/NodeList/*/DeviceList/*/$ns3::BleNetDevice/MacRx",
+                            MakeCallback(&AnimationInterface::BleMacRxTrace, this));
     Config::ConnectFailSafe("/NodeList/*/$ns3::energy::BasicEnergySource/RemainingEnergy",
                             MakeCallback(&AnimationInterface::RemainingEnergyTrace, this));
 

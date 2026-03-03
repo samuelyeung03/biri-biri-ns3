@@ -1077,6 +1077,18 @@ class AnimationInterface
      */
     void LrWpanPhyRxBeginTrace(std::string context, Ptr<const Packet> p);
     /**
+     * BLE MAC transmit trace function
+     * @param context the context
+     * @param p the packet
+     */
+    void BleMacTxTrace(std::string context, Ptr<const Packet> p);
+    /**
+     * BLE MAC receive trace function
+     * @param context the context
+     * @param p the packet
+     */
+    void BleMacRxTrace(std::string context, Ptr<const Packet> p);
+    /**
      * CSMA Phy transmit begin trace function
      * @param context the context
      * @param p the packet
