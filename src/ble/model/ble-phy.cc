@@ -26,6 +26,7 @@
 #include "ble-spectrum-signal-parameters.h"
 #include <ns3/ble-net-device.h>
 #include <ns3/ble-bb-manager.h>
+#include <ns3/ble-mac-header.h>
 #include <ns3/object.h>
 #include <ns3/spectrum-phy.h>
 #include <ns3/net-device.h>
@@ -336,7 +337,62 @@ BleDiagEnabled ()
 		BlePhy::StartRx (Ptr<SpectrumSignalParameters> params)
 		{
           NS_LOG_FUNCTION (this);
-			if (this->GetState() == BlePhy::State::RX_BUSY) //m_receiver)
+			// Accept RX_BUSY (normal) OR RX (warmup) when we have an active
+			// MASTER or SLAVE connection event.  In real BLE hardware, the RF
+			// front-end locks onto an incoming preamble during the 50µs setup
+			// phase — a preamble arriving while state==RX should not be dropped.
+			//
+			// For MASTER role: only promote on frames from the active CE's own
+			// peer — otherwise a keepalive from a sibling CE arriving during
+			// warmup triggers the activeLM redirect and corrupts the ARQ state.
+			//
+			// For SLAVE role: always promote — a slave has exactly one master
+			// and must catch the master's TX that arrives during RX setup.
+			bool rxReady = (this->GetState() == BlePhy::State::RX_BUSY);
+			if (!rxReady && this->GetState() == BlePhy::State::RX)
+			{
+			  Ptr<BleLinkManager> activeLm =
+			      this->GetBBManager()->GetActiveLinkManager();
+			  if (activeLm != nullptr
+			      && activeLm->GetAssociatedLink() != nullptr)
+			  {
+			    bool promote = false;
+			    if (activeLm->GetExpectedRole() == BleLinkManager::SLAVE_ROLE)
+			    {
+			      // Slave: always capture, can only hear its own master.
+			      promote = true;
+			    }
+			    else if (activeLm->GetExpectedRole() == BleLinkManager::MASTER_ROLE)
+			    {
+			      // Master: only capture frames from the active CE's peer.
+			      Ptr<BleSpectrumSignalParameters> sfBle =
+			          DynamicCast<BleSpectrumSignalParameters>(params);
+			      if (sfBle != nullptr)
+			      {
+			        BleMacHeader bmhPeek;
+			        sfBle->packet->PeekHeader(bmhPeek);
+			        for (auto peerBbm :
+			                 activeLm->GetAssociatedLink()->GetLinkedDevices())
+			        {
+			          if (peerBbm && peerBbm->GetNetDevice()
+			              && peerBbm->GetNetDevice()->GetAddress16()
+			                     == bmhPeek.GetSrcAddr())
+			          {
+			            promote = true;
+			            break;
+			          }
+			        }
+			      }
+			    }
+			    if (promote)
+			    {
+			      // Promote to RX_BUSY so the incoming preamble is captured.
+			      this->ChangeState(BlePhy::State::RX_BUSY);
+			      rxReady = true;
+			    }
+			  }
+			}
+			if (rxReady)
 			{
                 NS_LOG_INFO ("Receiving starts now");
 				//update BER
@@ -475,6 +531,26 @@ BleDiagEnabled ()
 				m_ReceptionEnd(params->packet, true);
 			}
             this->ChangeState(BlePhy::State::IDLE);
+            // Real-world BLE: after receiving any frame the master re-arms
+            // its receiver so it stays in the window and can capture the
+            // slave's ACK/response.  Guard: skip re-arm if another master CE
+            // is due to fire within 500 µs to avoid occupying the RX window
+            // just as the next CE needs to start transmitting.
+            {
+                Ptr<BleLinkManager> lmRearm =
+                    this->GetBBManager()->GetActiveLinkManager();
+                if (lmRearm != nullptr &&
+                    lmRearm->GetExpectedRole() == BleLinkManager::MASTER_ROLE &&
+                    lmRearm->IsInsideLastTransmitWindow(Simulator::Now()))
+                {
+                    Time untilNextCe =
+                        this->GetBBManager()->GetMinTimeUntilNextMasterCe(lmRearm);
+                    if (untilNextCe > MicroSeconds(500))
+                    {
+                        PrepareRX();
+                    }
+                }
+            }
 		}
 
    BlePhy::State

@@ -389,10 +389,55 @@ BleDiagEnabled ()
 
             if (!srcMatchesActiveLink)
             {
-              NS_LOG_INFO ("Ignoring packet from non-peer source "
-                  << bmh.GetSrcAddr() << " for active LM " << lm);
-              this->GetPhy()->ChangeState(BlePhy::State::IDLE);
-              return;
+              // In real BLE each connection event runs in its own hardware
+              // timer context.  In this simulator a single activeLM pointer
+              // serialises all CEs, so a slave CE can arrive while activeLM
+              // still points to a master CE that fired at the same tick.
+              // Recovery (unicast only): for a packet addressed directly to
+              // THIS device (not broadcast), look up the LM whose associated
+              // link has bmh.GetSrcAddr() as a peer and temporarily redirect
+              // to it.  Broadcast frames from non-active-link peers are simply
+              // discarded to avoid corrupting other links' ARQ state.
+              bool doRedirect = false;
+              Ptr<BleLinkManager> srcLm;
+              // Keepalives (LLID=01, length=0) must NOT trigger redirect even
+              // though Bug-1 fix gave them dest=myAddr.  A stale keepalive from
+              // a previous CE arriving during a different CE would hijack
+              // activeLM and corrupt the running CE's ARQ state.
+              bool isKeepaliveFrame = (bmh.GetLLID() == 0b01 && bmh.GetLength() == 0);
+              if (!isKeepaliveFrame
+                  && bmh.GetDestAddr() == this->GetNetDevice()->GetAddress16())
+              {
+                srcLm = this->GetBBManager()->GetLinkManager(bmh.GetSrcAddr());
+                if (srcLm != nullptr && srcLm->GetAssociatedLink() != nullptr
+                    && srcLm->GetAssociatedLink()->GetLinkType()
+                           != BleLink::LinkType::BROADCAST)
+                {
+                  // Verify srcLm actually has this src as a peer (GetLinkManager
+                  // returns a fresh object when not found).
+                  for (auto peerBbm : srcLm->GetAssociatedLink()->GetLinkedDevices())
+                  {
+                    if (peerBbm && peerBbm->GetNetDevice()
+                        && peerBbm->GetNetDevice()->GetAddress16() == bmh.GetSrcAddr())
+                    {
+                      doRedirect = true;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (!doRedirect)
+              {
+                NS_LOG_INFO ("Ignoring packet from non-peer source "
+                    << bmh.GetSrcAddr() << " dst=" << bmh.GetDestAddr()
+                    << " (not unicast-to-me or no matching LM)");
+                // Radio stays in RX — do NOT call ChangeState(IDLE) here.
+                return;
+              }
+              // Redirect: process this unicast packet under the correct LM.
+
+              this->GetBBManager()->SetActiveLinkManager(srcLm);
+              lm = srcLm;
             }
 
             bool keepAlive = (bmh.GetLLID() == 0b01) 

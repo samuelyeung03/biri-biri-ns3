@@ -105,6 +105,12 @@ namespace ns3 {
 
       uint32_t CountLinks ();
 
+      // Returns the minimum time remaining before any MASTER-role link manager
+      // (other than `exclude`) fires its next connection event.  Returns
+      // Time::Max() when there are no other master LMs, or when the next CE
+      // already lies in the past (shouldn't normally happen).
+      Time GetMinTimeUntilNextMasterCe (Ptr<BleLinkManager> exclude);
+
       void TryAgain();
 
       /*

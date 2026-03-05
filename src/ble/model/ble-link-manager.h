@@ -284,6 +284,7 @@ namespace ns3 {
 
       // Supervision-timeout enforcement
       uint32_t m_missedWindowCount;         // consecutive skipped TX windows
+      bool m_linkDropDone = false;          // guard against double DropLink execution
       Callback<void, Ptr<BleLinkManager>> m_linkDropCallback;
   };
 }

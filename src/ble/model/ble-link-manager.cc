@@ -807,8 +807,13 @@ namespace ns3 {
              // TX slot, resend this packet first.
              NS_LOG_INFO(" Retransmitting previous packet ");
            }
-           else // No current packet
+           else // No current packet (or ACK received — start fresh)
            {
+             // Fix: when the previous packet was ACK'd (readyForNewData=true),
+             // clear it so we don't accidentally retransmit the acknowledged
+             // payload as a stale "current packet" on the same connection event.
+             if (readyForNewData)
+               this->SetCurrentPacket(nullptr);
              NS_ASSERT(m_queue != nullptr);
              if (! (m_queue->IsEmpty()))
              {
@@ -821,6 +826,7 @@ namespace ns3 {
                    << m_queue->GetCurrentSize());
                Ptr<Packet> packet = item->GetPacket();
                packet->RemoveHeader(bmh1);
+
 
                if (this->GetState() == ADVERTISER)
                {
@@ -866,7 +872,31 @@ namespace ns3 {
                  bmh2.SetSN(m_sequenceNumber);
                  bmh2.SetSrcAddr(
                      this->GetBBManager()->GetNetDevice()->GetAddress16());
-                 bmh2.SetDestAddr(Mac16Address("FF:FF"));
+                 // GATT-style connection semantics: for an established LL
+                 // connection (MASTER or SLAVE), address keepalives to the
+                 // actual connected peer so that MAC-layer peer matching
+                 // (srcMatchesActiveLink) works correctly at the receiver.
+                 // Only advertising/connectionless LMs keep ff:ff.
+                 Mac16Address keepAliveDest = Mac16Address("FF:FF");
+                 if (expectedRole == MASTER_ROLE || expectedRole == SLAVE_ROLE)
+                 {
+                   Mac16Address myAddr =
+                       this->GetBBManager()->GetNetDevice()->GetAddress16();
+                   Ptr<BleLink> myLink = this->GetAssociatedLink();
+                   if (myLink != nullptr)
+                   {
+                     for (auto peerBbm : myLink->GetLinkedDevices())
+                     {
+                       if (peerBbm && peerBbm->GetNetDevice()
+                           && peerBbm->GetNetDevice()->GetAddress16() != myAddr)
+                       {
+                         keepAliveDest = peerBbm->GetNetDevice()->GetAddress16();
+                         break;
+                       }
+                     }
+                   }
+                 }
+                 bmh2.SetDestAddr(keepAliveDest);
                  dummyPacket->AddHeader(bmh2);
                  SetCurrentPacket (dummyPacket);
                  m_onePacketSend = true;
@@ -977,6 +1007,9 @@ namespace ns3 {
        if ( this->GetBBManager()->GetActiveLinkManager() == nullptr)
        {
          this->GetBBManager()->SetActiveLinkManager(this);
+         // Reset supervision-timeout counter: this window succeeded, so the
+         // BLE spec requires the counter to restart from zero.
+         m_missedWindowCount = 0;
 
          NS_LOG_INFO (this << " Start of a TransmitWindow, my Role = " 
              << expectedRole << " my state = " << GetState() 
@@ -997,6 +1030,22 @@ namespace ns3 {
          ManageChannelSelection();
          if (expectedRole == MASTER_ROLE)
          {
+           // Don't carry a stale keepalive dummy from the previous CE as if it
+           // were an unACKed DATA frame.  Dummies carry no application data, so
+           // "retransmitting" them only wastes connection events and permanently
+           // blocks real DATA that is waiting in m_queue.  Only frames with
+           // actual payload (LLID=0b10) should survive across window boundaries.
+           if (this->GetCurrentPacket() != nullptr)
+           {
+             BleMacHeader bmhKA;
+             this->GetCurrentPacket()->PeekHeader(bmhKA);
+             if (bmhKA.GetLLID() == 0b01 && bmhKA.GetLength() == 0)
+             {
+               NS_LOG_INFO("StartTransmitWindow: clearing stale keepalive dummy "
+                           "from previous CE — allowing queued DATA to dequeue");
+               this->SetCurrentPacket(nullptr);
+             }
+           }
            SendNextPacket();
          }
          else if (expectedRole == SLAVE_ROLE)
@@ -1085,7 +1134,10 @@ namespace ns3 {
              NS_LOG_WARN ("Supervision timeout reached after " << m_missedWindowCount
                  << " missed windows — dropping link");
              // Schedule drop asynchronously so StartTransmitWindow fully unwinds first.
-             Simulator::ScheduleNow (&BleLinkManager::DropLink, this);
+             // Pass Ptr<> so the scheduler holds a reference and the object
+             // stays alive until DropLink fires (prevents use-after-free).
+             Simulator::ScheduleNow (&BleLinkManager::DropLink,
+                                     Ptr<BleLinkManager>(this));
              return; // do NOT reschedule; DropLink will cancel pending events
            }
          }
@@ -1216,6 +1268,10 @@ namespace ns3 {
      BleLinkManager::DropLink ()
      {
        NS_LOG_FUNCTION (this);
+       // Guard: if another DropLink already cleaned up this LM (inline peer cleanup
+       // from the link-partner's DropLink), bail out immediately to avoid UAF.
+       if (m_linkDropDone) return;
+       m_linkDropDone = true;
        // Cancel own scheduled events so no further TX windows fire.
        if (m_nextWindow.IsPending()) m_nextWindow.Cancel();
        if (m_endOfCurrentWindow.IsPending()) m_endOfCurrentWindow.Cancel();
@@ -1232,6 +1288,9 @@ namespace ns3 {
            Ptr<BleLinkManager> peerLM = peerBBM->GetLinkManager(myAddr);
            if (peerLM != nullptr)
            {
+             // Mark peer as done BEFORE cancelling events / removing, so
+             // its stale ScheduleNow(DropLink) event (if any) returns early.
+             peerLM->m_linkDropDone = true;
              if (peerLM->m_nextWindow.IsPending())
                peerLM->m_nextWindow.Cancel();
              if (peerLM->m_endOfCurrentWindow.IsPending())

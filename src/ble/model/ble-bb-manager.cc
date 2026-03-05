@@ -330,6 +330,27 @@ BleDiagEnabled ()
       return false;
     }
 
+  Time
+    BleBBManager::GetMinTimeUntilNextMasterCe (Ptr<BleLinkManager> exclude)
+    {
+      Time now = Simulator::Now ();
+      Time minRemaining = Time::Max ();
+      for (auto& lm : m_linkManagers)
+      {
+        if (lm == exclude) continue;
+        if (lm->GetExpectedRole () != BleLinkManager::MASTER_ROLE) continue;
+        // The next CE fires at lastWindowStart + connInterval.
+        // GetLastTransmitWindowTime() returns Time::Min() if no CE has fired yet.
+        Time lastWin = lm->GetLastTransmitWindowTime ();
+        if (lastWin == Time::Min ()) continue;  // this LM hasn't started yet
+        Time nextCe = lastWin + lm->GetConnInterval ();
+        Time remaining = nextCe - now;
+        if (remaining > Seconds (0) && remaining < minRemaining)
+          minRemaining = remaining;
+      }
+      return minRemaining;
+    }
+
   bool
     BleBBManager::LinkExists (Ptr<BleLink> link)
     {
