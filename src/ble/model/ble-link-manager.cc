@@ -736,10 +736,49 @@ namespace ns3 {
      BleLinkManager::PrepareNextTransmitWindow ()
      {
        NS_LOG_FUNCTION (this);
+       // CIG-managed LMs are driven exclusively by BleBBManager::CigFire.
+       // Suppressing self-rescheduling here prevents ghost timers that would
+       // fire StartTransmitWindow outside of ISO_Interval cadence, accumulate
+       // supervision misses and cause spurious link drops.
+       if (m_cigManaged) return;
        m_nextWindow = Simulator::Schedule(
            GetNextTransmitWindowTime(),
            &BleLinkManager::StartTransmitWindow,
            this);
+     }
+
+   void
+     BleLinkManager::TriggerWindowNow ()
+     {
+       NS_LOG_FUNCTION (this);
+       // Cancel any pending CE timer so this immediate trigger takes precedence.
+       m_nextWindow.Cancel ();
+       StartTransmitWindow ();
+     }
+
+   void
+     BleLinkManager::RescheduleAbsolute (Time absoluteTime)
+     {
+       NS_LOG_FUNCTION (this << absoluteTime);
+       m_nextWindow.Cancel ();
+       Time delay = absoluteTime - Simulator::Now ();
+       if (delay <= Time (0)) delay = MicroSeconds (1);
+       m_nextWindow = Simulator::Schedule (
+           delay, &BleLinkManager::StartTransmitWindow, this);
+     }
+
+   void
+     BleLinkManager::ResetWindowOffset (Time newOffset)
+     {
+       NS_LOG_FUNCTION (this << newOffset);
+       // Cancel the pending window so we fully control the next fire time.
+       m_nextWindow.Cancel ();
+       // Store new offset and reset the first-window flag so GetNextTransmitWindowTime
+       // returns  1250 us + newOffset  (offset-based) on the very next call.
+       SetTransmitWindowOffset (newOffset);
+       m_firstTransmitWindowDone = false;
+       // Schedule next window with the offset-based delay.
+       PrepareNextTransmitWindow ();
      }
 
   bool 

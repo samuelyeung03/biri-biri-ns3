@@ -127,7 +127,45 @@ namespace ns3 {
       void SetActiveLinkManager(Ptr<BleLinkManager> lm);
       Ptr<BleLinkManager> GetActiveLinkManager();
 
+      // ---------------------------------------------------------------
+      // CIG scheduler — models BLE CIS by running a dedicated periodic
+      // timer on ISO_Interval that is completely independent of all GATT
+      // m_nextWindow timers.  The timer fires StartTransmitWindow on the
+      // registered CIS LM; if the radio is busy it retries as soon as the
+      // current CE ends (EndTransmitWindow clears m_activeLinkManager to
+      // nullptr, which is the hook we poll).  GATT timers are never
+      // touched.
+      // ---------------------------------------------------------------
+
+      // Register the LM pair for this hop and start the CIG on anchorTime.
+      // anchorTime is the absolute time of the first sub-event; subsequent
+      // fires occur every isoInterval.
+      void StartCig (Ptr<BleLinkManager> masterLm,
+                     Ptr<BleLinkManager> slaveLm,
+                     Time anchorTime,
+                     Time isoInterval);
+
+      // Stop and discard the CIG for this node (called on path teardown).
+      void StopCig ();
+
+      bool HasCig () const { return m_cigActive; }
+
+      // Number of times CigFire found the radio busy and had to defer.
+      // Useful for diagnosing background-GATT phase collisions with CIS.
+      uint32_t GetCigBusyMissCount () const { return m_cigBusyMissCount; }
+
     private:
+      // CIG state
+      bool                m_cigActive    = false;
+      Ptr<BleLinkManager> m_cigMasterLm;
+      Ptr<BleLinkManager> m_cigSlaveLm;
+      Time                m_cigIsoInterval;
+      EventId             m_cigTimer;         // periodic anchor-point event
+      EventId             m_cigRetry;         // within-ISO retry when busy
+      uint32_t            m_cigBusyMissCount = 0; // #times CigFire deferred
+
+      void CigFire ();    // called every ISO_Interval
+      void CigRetry ();   // retry after current CE clears
       Ptr<BleNetDevice> m_netDevice;
       std::list<Ptr<BleLinkManager>> m_linkManagers; 
 

@@ -106,6 +106,30 @@ namespace ns3 {
       void SetConnInterval (Time connInterval);
       void SetConnSlaveLatency (uint16_t connSlaveLatency);
       void SetConnSupervisionTimeout (Time connSupervisionTimeout);
+
+      // CIS support: cancel any pending window timer and start a CE immediately.
+      // Used by the --biri-biri CIS path upgrade to trigger on-demand forwarding.
+      void TriggerWindowNow ();
+
+      // CIS support: cancel the pending CE timer and reschedule it to fire at
+      // an exact absolute simulation time.  Used after a triggered-early CE to
+      // snap the link back to its original slot offset so it does not drift
+      // into another peer's CE window.
+      void RescheduleAbsolute (Time absoluteTime);
+
+      // CIG-managed flag: when true, PrepareNextTransmitWindow is suppressed so
+      // the LM does not self-reschedule.  Only the CigScheduler in BleBBManager
+      // drives the next firing.  This prevents ghost GATT-style timers from
+      // accumulating and causing supervision-miss cascades.
+      void SetCigManaged (bool v) { m_cigManaged = v; }
+      bool IsCigManaged  ()       { return m_cigManaged; }
+
+      // CIS pipeline: cancel the pending CE timer, re-anchor the transmit-window
+      // offset to newOffset, and schedule the next window using offset-based
+      // timing (i.e. fire at now + 1250µs + newOffset).  After that first window
+      // the LM reverts to CI-based scheduling so subsequent windows fire every
+      // connInterval apart, maintaining the sequential pipeline spacing.
+      void ResetWindowOffset (Time newOffset);
       void SetConnEventCounter (uint16_t connEventCounter);
       void SetTransmitWindowOffset (Time transmitWindowOffset);
       void SetTransmitWindowSize (Time transmitWindowSize);
@@ -227,6 +251,7 @@ namespace ns3 {
       // set to false by the SetLastTimeConnectionEstablished()
       // function, set to true by SetLastTransmitWindowTime ()
       bool m_firstTransmitWindowDone;
+      bool m_cigManaged = false;    // true ⇒ PrepareNextTransmitWindow is a no-op
 
       EventId m_nextWindow;
       EventId m_endOfCurrentWindow;

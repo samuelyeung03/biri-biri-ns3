@@ -499,6 +499,116 @@ BleDiagEnabled ()
       HandlePacket();
     }
 
+  // ---------------------------------------------------------------
+  // CIG scheduler implementation
+  // ---------------------------------------------------------------
+
+  void
+    BleBBManager::StartCig (Ptr<BleLinkManager> masterLm,
+                            Ptr<BleLinkManager> slaveLm,
+                            Time anchorTime,
+                            Time isoInterval)
+    {
+      NS_LOG_FUNCTION (this << anchorTime << isoInterval);
+      StopCig ();
+      m_cigBusyMissCount = 0;   // reset per-CIG diagnostic counter
+      m_cigActive        = true;
+      m_cigMasterLm    = masterLm;
+      m_cigSlaveLm     = slaveLm;
+      m_cigIsoInterval = isoInterval;
+
+      // Suppress self-rescheduling on both LMs so only the CIG timer drives them.
+      masterLm->SetCigManaged (true);
+      slaveLm->SetCigManaged  (true);
+
+      std::cout << "CIG_START t=" << Simulator::Now ().GetSeconds ()
+          << "s  masterBBM=" << this
+          << "  masterLM=" << masterLm
+          << "  slaveLM="  << slaveLm
+          << "  masterCigMgd=" << masterLm->IsCigManaged ()
+          << "  slaveCigMgd="  << slaveLm->IsCigManaged () << std::endl;
+
+      Time delay = anchorTime - Simulator::Now ();
+      if (delay < Time (0)) delay = Time (0);
+      m_cigTimer = Simulator::Schedule (delay, &BleBBManager::CigFire, this);
+    }
+
+  void
+    BleBBManager::StopCig ()
+    {
+      m_cigTimer.Cancel ();
+      m_cigRetry.Cancel ();
+      if (m_cigMasterLm) m_cigMasterLm->SetCigManaged (false);
+      if (m_cigSlaveLm)  m_cigSlaveLm->SetCigManaged  (false);
+      m_cigActive   = false;
+      m_cigMasterLm = nullptr;
+      m_cigSlaveLm  = nullptr;
+    }
+
+  // Called every ISO_Interval.  Attempt to fire the CIS sub-event now;
+  // if the radio is busy, schedule a retry poll every 200 µs until it clears.
+  void
+    BleBBManager::CigFire ()
+    {
+      NS_LOG_FUNCTION (this);
+      if (!m_cigActive) return;
+
+      // Schedule the next periodic anchor point unconditionally — this is
+      // the "always fires" guarantee, completely independent of GATT timers.
+      m_cigTimer = Simulator::Schedule (m_cigIsoInterval,
+                                        &BleBBManager::CigFire, this);
+
+      // Both radios must be free before firing.  Checking only the master side
+      // (this BBM) is insufficient: if the slave node is mid-GATT-CE when the
+      // CIG fires, slaveLm->StartTransmitWindow skips (m_cigManaged no-op) but
+      // masterLm fires and sends — with nobody listening on the other end.
+      bool masterBusy = (GetActiveLinkManager () != nullptr);
+      bool slaveBusy  = (m_cigSlaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
+
+      if (!masterBusy && !slaveBusy) {
+        // Both radios free — fire the CIS sub-event.  Slave prepares for
+        // reception first (via ScheduleNow inside StartTransmitWindow),
+        // then master sends.
+        if (!m_cigMasterLm->GetQueue()->IsEmpty()
+            || !m_cigSlaveLm->GetQueue()->IsEmpty())
+        {
+          std::cout << "CIG_FIRE t=" << Simulator::Now ().GetSeconds ()
+              << "s  mN=" << m_cigMasterLm->GetBBManager()->GetNetDevice()->GetNode()->GetId()
+              << "  sN=" << m_cigSlaveLm->GetBBManager()->GetNetDevice()->GetNode()->GetId()
+              << "  mQ=" << (m_cigMasterLm->GetQueue()->IsEmpty() ? 0 : 1)
+              << "  sQ=" << (m_cigSlaveLm->GetQueue()->IsEmpty() ? 0 : 1) << std::endl;
+        }
+        m_cigSlaveLm->StartTransmitWindow ();
+        m_cigMasterLm->StartTransmitWindow ();
+      } else {
+        // One or both radios busy with a GATT CE.  Poll every 200 µs until
+        // both are free.  We do NOT call StartTransmitWindow in the busy path.
+        m_cigBusyMissCount++;  // diagnostic: count phase collisions
+        m_cigRetry.Cancel ();
+        m_cigRetry = Simulator::Schedule (MicroSeconds (200),
+                                          &BleBBManager::CigRetry, this);
+      }
+    }
+
+  void
+    BleBBManager::CigRetry ()
+    {
+      NS_LOG_FUNCTION (this);
+      if (!m_cigActive) return;
+
+      bool masterBusy = (GetActiveLinkManager () != nullptr);
+      bool slaveBusy  = (m_cigSlaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
+
+      if (!masterBusy && !slaveBusy) {
+        m_cigSlaveLm->StartTransmitWindow ();
+        m_cigMasterLm->StartTransmitWindow ();
+      } else {
+        // Still busy — retry in another 200 µs.
+        m_cigRetry = Simulator::Schedule (MicroSeconds (200),
+                                          &BleBBManager::CigRetry, this);
+      }
+    }
+
    void
      BleBBManager::HandlePacket()
      {
@@ -514,6 +624,13 @@ BleDiagEnabled ()
          BleMacHeader macheader;
          packet->PeekHeader(macheader);
          Mac16Address destAddr = macheader.GetDestAddr();
+         // Coarse-grain trace: any packet routed at this BBM after t=2.9s
+         if (Simulator::Now () >= Seconds (2.9))
+         {
+           std::cout << "BB_PKT t=" << Simulator::Now ().GetSeconds ()
+               << "s node=" << this->GetNetDevice()->GetNode()->GetId()
+               << " dst=" << destAddr << std::endl;
+         }
          if (BleDiagEnabled ())
          {
            NS_LOG_UNCOND ("BLE_DIAG BB_DEQUEUE t=" << Simulator::Now ().GetSeconds ()
@@ -540,7 +657,17 @@ BleDiagEnabled ()
          {
            NS_LOG_INFO (" Link to destination of current packet exists ");
            Ptr<BleLinkManager> activeLinkManager = GetLinkManager (destAddr);
-           activeLinkManager->GetQueue ()->Enqueue (item);
+           bool enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
+           // Diagnostic: confirm packet reaches cigManaged LM queues
+           if (activeLinkManager->IsCigManaged ())
+           {
+             std::cout << "BB_TO_CIGMGD t=" << Simulator::Now ().GetSeconds ()
+                 << "s node=" << this->GetNetDevice()->GetNode()->GetId()
+                 << " dst=" << destAddr
+                 << " enqOk=" << enqOk
+                 << " lmQsz=" << (activeLinkManager->GetQueue()->IsEmpty() ? 0 : 1)
+                 << std::endl;
+           }
            if (BleDiagEnabled ())
            {
              NS_LOG_UNCOND ("BLE_DIAG BB_TO_LM t=" << Simulator::Now ().GetSeconds ()
