@@ -182,6 +182,8 @@ namespace ns3 {
        * Put packet in the queue / buffer, so it can be transmitted
        */
       Ptr<DropTailQueue<QueueItem>> GetQueue (void);
+      // Returns true if the LM queue has pending data to send.
+      bool HasPendingData () const;
 
       void SetCurrentPacket (Ptr<Packet> packet);
       Ptr<Packet> GetCurrentPacket (void);

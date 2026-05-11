@@ -550,6 +550,9 @@ BleDiagEnabled ()
             // slave's ACK/response.  Guard: skip re-arm if another master CE
             // is due to fire within 500 µs to avoid occupying the RX window
             // just as the next CE needs to start transmitting.
+            // Also skip re-arm if the master's LM queue is non-empty — the
+            // master will send the next packet immediately (after T_IFS) and
+            // does not need to be in RX mode first.
             {
                 Ptr<BleLinkManager> lmRearm =
                     this->GetBBManager()->GetActiveLinkManager();
@@ -557,11 +560,15 @@ BleDiagEnabled ()
                     lmRearm->GetExpectedRole() == BleLinkManager::MASTER_ROLE &&
                     lmRearm->IsInsideLastTransmitWindow(Simulator::Now()))
                 {
-                    Time untilNextCe =
-                        this->GetBBManager()->GetMinTimeUntilNextMasterCe(lmRearm);
-                    if (untilNextCe > MicroSeconds(500))
-                    {
-                        PrepareRX();
+                    // Skip re-arm if master has more data to send
+                    bool masterHasMoreData = lmRearm->HasPendingData();
+                    if (!masterHasMoreData) {
+                        Time untilNextCe =
+                            this->GetBBManager()->GetMinTimeUntilNextMasterCe(lmRearm);
+                        if (untilNextCe > MicroSeconds(500))
+                        {
+                            PrepareRX();
+                        }
                     }
                 }
             }

@@ -608,12 +608,18 @@ namespace ns3 {
       return m_peerHasMoreData;
     }
 
-  Ptr<DropTailQueue<QueueItem>> 
+  Ptr<DropTailQueue<QueueItem>>
     BleLinkManager::GetQueue (void)
     {
       NS_LOG_FUNCTION (this);
       NS_ASSERT(m_queue != nullptr);
       return m_queue;
+    }
+
+  bool
+    BleLinkManager::HasPendingData () const
+    {
+      return (m_queue && !m_queue->IsEmpty()) || (m_currentPacket != nullptr);
     }
 
   Ptr<BleBBManager>
