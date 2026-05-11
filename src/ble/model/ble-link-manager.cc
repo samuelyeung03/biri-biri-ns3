@@ -67,12 +67,17 @@ namespace ns3 {
     m_advSleepMax = 10;
     m_missedWindowCount = 0;
 
-    SetHopIncrement (1);
+    // BLE spec Vol 6, Part B §4.5.8: hop increment must be random in [5, 16].
+    {
+      Ptr<UniformRandomVariable> r = CreateObject<UniformRandomVariable> ();
+      SetHopIncrement (static_cast<uint8_t> (r->GetInteger (5, 16)));
+    }
     SetKeepAliveActive (true);
     // The numbers that will be defined now are just generic
     //  You can change these numbers.
     SetConnInterval (MicroSeconds(500000));
-    SetConnSupervisionTimeout (MilliSeconds (200));
+    // BLE spec: supervision timeout range 100ms–32s; 5s is a typical default.
+    SetConnSupervisionTimeout (Seconds (5));
     SetConnSlaveLatency (0);
     SetConnEventCounter (0);
     SetTransmitWindowSize (MilliSeconds (5));
@@ -258,11 +263,13 @@ namespace ns3 {
       link->SetChannel (
           this->GetBBManager()->GetLinkController()
           ->GetChannelBasedOnChannelIndex (0));
-     
-      int connInterval = nbConnectionInterval; //3200
-      int txWindowSize = 5000; //4*1250; // in Microseconds
-      int txWindowOffset = nbTxWindowOffset*(txWindowSize/1250+1); 
-       
+
+      int connInterval  = nbConnectionInterval;
+      int txWindowSize  = 5000; // µs — default 5 ms TX window
+      // BleScheduler will override offset and window after SetupLink returns.
+      // Use the raw slot index directly (×1250 µs per slot unit).
+      int txWindowOffset = nbTxWindowOffset;
+
       if (scheduled)
       {
         this->SetConnInterval (MicroSeconds(connInterval*1250));
@@ -754,6 +761,18 @@ namespace ns3 {
        // Cancel any pending CE timer so this immediate trigger takes precedence.
        m_nextWindow.Cancel ();
        StartTransmitWindow ();
+     }
+
+   void
+     BleLinkManager::RequestPhyUpdate (BlePhy::PhyMode newMode)
+     {
+       NS_LOG_FUNCTION (this);
+       Ptr<BlePhy> phy = this->GetBBManager ()->GetPhy ();
+       phy->SetPhyMode (newMode);
+       // Cancel the pending CE and reschedule so the new bitrate takes effect
+       // from the next connection event (mirrors LL_PHY_UPDATE_IND behaviour).
+       m_nextWindow.Cancel ();
+       PrepareNextTransmitWindow ();
      }
 
    void

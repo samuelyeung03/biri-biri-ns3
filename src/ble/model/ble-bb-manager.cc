@@ -249,20 +249,22 @@ BleDiagEnabled ()
       Ptr<BleLinkManager> otherLinkManager = CreateObject<BleLinkManager> ();
 
       NS_ASSERT (myLinkManager->GetQueue() != nullptr);
- 
+
       myLinkManager->SetBBManager(Ptr<BleBBManager> (this));
       otherLinkManager->SetBBManager(otherBBManager);
 
+      // BLE spec Vol 6 Part B §4.5.8: data channels are [0,36] (37 channels).
+      // Use all 37 channels for maximum frequency diversity.
       Ptr<UniformRandomVariable> randT = CreateObject<UniformRandomVariable> ();
-      int mapSize = 15;
+      int mapSize = 37;
       std::vector<uint8_t> chmap;
-      for (int i=0; i< mapSize; i++)
-      {
-        chmap.push_back(randT->GetInteger(0,36));
-      }
-      //std::vector<uint8_t> chmap = {1,4,7,9,11}; 
-      uint8_t hopIncr = 2;
-      
+      for (int i = 0; i < mapSize; i++)
+        chmap.push_back (static_cast<uint8_t> (i)); // all 37 data channels
+
+      // Hop increment must be random in [5, 16] per spec §4.5.8.2.
+      Ptr<UniformRandomVariable> hopRand = CreateObject<UniformRandomVariable> ();
+      uint8_t hopIncr = static_cast<uint8_t> (hopRand->GetInteger (5, 16));
+
       myLinkManager->SetUsedChannels((chmap));
       otherLinkManager->SetUsedChannels((chmap));
       myLinkManager->SetHopIncrement (hopIncr);
@@ -329,20 +331,17 @@ BleDiagEnabled ()
       Ptr<BleLinkManager> otherLinkManager = CreateObject<BleLinkManager> ();
 
       NS_ASSERT (myLinkManager->GetQueue() != nullptr);
- 
+
       myLinkManager->SetBBManager(Ptr<BleBBManager> (this));
       otherLinkManager->SetBBManager(otherBBManager);
 
-      Ptr<UniformRandomVariable> randT = CreateObject<UniformRandomVariable> ();
-      int mapSize = 15;
+      // All 37 data channels [0,36]; hop increment random [5,16] per spec.
       std::vector<uint8_t> chmap;
-      for (int i=0; i< mapSize; i++)
-      {
-        chmap.push_back(randT->GetInteger(1,37));
-      }
-      //std::vector<uint8_t> chmap = {1,4,7,9,11}; 
-      uint8_t hopIncr = 2;
-      
+      for (int i = 0; i < 37; i++)
+        chmap.push_back (static_cast<uint8_t> (i));
+      Ptr<UniformRandomVariable> hopRand = CreateObject<UniformRandomVariable> ();
+      uint8_t hopIncr = static_cast<uint8_t> (hopRand->GetInteger (5, 16));
+
       myLinkManager->SetUsedChannels((chmap));
       otherLinkManager->SetUsedChannels((chmap));
       myLinkManager->SetHopIncrement (hopIncr);
@@ -482,16 +481,15 @@ BleDiagEnabled ()
           NS_ASSERT(bbm != nullptr);
           Ptr<BleNetDevice> nd = bbm->GetNetDevice ();
           NS_ASSERT(nd != nullptr);
-          if (nd->GetAddress16() == address 
-              && temp->GetLinkType() != BleLink::LinkType::BROADCAST) 
+          if (nd->GetAddress16() == address
+              && temp->GetLinkType() != BleLink::LinkType::BROADCAST)
           {
             return lm;
           }
         }
       }
       NS_LOG_WARN ("There is no link to a device with address " << address);
-      Ptr<BleLinkManager> lm = CreateObject<BleLinkManager> ();
-      return lm;
+      return nullptr;
     }
   
 
@@ -712,6 +710,12 @@ BleDiagEnabled ()
          {
            NS_LOG_INFO (" Link to destination of current packet exists ");
            Ptr<BleLinkManager> activeLinkManager = GetLinkManager (destAddr);
+           if (activeLinkManager == nullptr)
+             {
+               NS_LOG_ERROR ("GetLinkManager returned nullptr for " << destAddr
+                             << " — dropping packet");
+               continue;
+             }
            bool enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
            // Diagnostic: confirm packet reaches cigManaged LM queues
            if (activeLinkManager->IsCigManaged ())
