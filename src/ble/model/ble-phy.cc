@@ -41,6 +41,7 @@
 #include <ns3/random-variable-stream.h>
 #include <ns3/double.h>
 #include <ns3/boolean.h>
+#include <ns3/enum.h>
 #include <cstdlib>
 
 
@@ -71,6 +72,14 @@ BleDiagEnabled ()
 				               BooleanValue (true),
 				               MakeBooleanAccessor (&BlePhy::m_enableErrorModel),
 				               MakeBooleanChecker ())
+				.AddAttribute ("PhyMode",
+				               "BLE PHY mode: 0=1M, 1=2M, 2=CodedS8, 3=CodedS2",
+				               EnumValue (BlePhy::PHY_1M),
+				               MakeEnumAccessor<BlePhy::PhyMode> (&BlePhy::m_phyMode),
+				               MakeEnumChecker (BlePhy::PHY_1M,       "1M",
+				                                BlePhy::PHY_2M,       "2M",
+				                                BlePhy::PHY_CODED_S8, "CodedS8",
+				                                BlePhy::PHY_CODED_S2, "CodedS2"))
 				;
 			return tid;
 		}
@@ -81,11 +90,9 @@ BleDiagEnabled ()
         m_currentState = IDLE;
 		m_k = 1.38e-23;
 		m_temperature = 273;
-		m_bandWidth = BANDWIDTH; // 100;
+		m_bandWidth = BANDWIDTH;
 			 m_antenna = nullptr;
-		m_bitrate = 1000000 * 4; 
-                // times 4 to allow for larger packets 
-                // (necessary for ipv4 routing protocols)  
+		m_phyMode = PHY_1M;
 		m_mobility = 0;
 		m_channelIndex = 20;
 		m_receiver = false;
@@ -97,8 +104,9 @@ BleDiagEnabled ()
 		m_random->SetAttribute ("Min",DoubleValue(0.0));
 		m_random->SetAttribute ("Max",DoubleValue(1.0));
 		m_equivalentNoiseTemperature = 293;
-		m_power = 0.010; 
-                // BLE specifications: min output power: 0.01 mW, max 10 mW
+		m_power = 0.001;
+                // 1 mW = 0 dBm — typical BLE device TX power.
+                // BLE spec range: -20 dBm (0.01 mW) to +20 dBm (100 mW).
 			 m_errorModel =CreateObject<BleErrorModel> (); 
 		InitTxPowerSpectralDensity (m_channelIndex,m_power); //0.001);
 		m_receivingPower = Create<SpectrumValue> (m_txPsd->GetSpectrumModel ());
@@ -289,9 +297,15 @@ BleDiagEnabled ()
 									<< " ch=" << int (m_channelIndex));
 							}
               this->ChangeState(BlePhy::State::TX_BUSY);
-				Ptr<BleSpectrumSignalParameters> txParams = 
+				Ptr<BleSpectrumSignalParameters> txParams =
                   Create<BleSpectrumSignalParameters> ();
-				txParams->duration = Seconds((packet->GetSize()-1)*8/m_bitrate);
+                // BLE on-air time (Vol 6 Part B §2.2):
+                //   1M PHY: preamble(1B) + AA(4B) + PDU_hdr(2B) + payload + CRC(3B) = +10B
+                //   2M PHY: preamble(2B) + AA(4B) + PDU_hdr(2B) + payload + CRC(3B) = +11B
+                //   Coded : same fixed overhead as 1M (FEC applied to PDU+CRC only)
+                uint32_t phyOverheadBytes = (m_phyMode == PHY_2M) ? 11u : 10u;
+                txParams->duration = Seconds (
+                    (packet->GetSize () + phyOverheadBytes) * 8.0 / GetBitrate ());
 				txParams->packet = packet;
 				txParams->txPhy = GetObject<SpectrumPhy> ();
                 SetTxPowerSpectralDensity(m_channelIndex,m_power);
@@ -606,6 +620,31 @@ BleDiagEnabled ()
      }
 
    void
+     BlePhy::SetPhyMode (BlePhy::PhyMode mode)
+     {
+       NS_LOG_FUNCTION (this);
+       m_phyMode = mode;
+     }
+
+   BlePhy::PhyMode
+     BlePhy::GetPhyMode () const
+     {
+       return m_phyMode;
+     }
+
+   double
+     BlePhy::GetBitrate () const
+     {
+       switch (m_phyMode)
+         {
+           case PHY_2M:       return 2e6;
+           case PHY_CODED_S8: return 125e3;
+           case PHY_CODED_S2: return 500e3;
+           default:           return 1e6;   // PHY_1M
+         }
+     }
+
+   void
      BlePhy::SetChannelIndex (uint8_t channelIndex)
      {
         m_channelIndex = channelIndex;
@@ -685,10 +724,8 @@ BleDiagEnabled ()
 				double snr = 
                   (*i->psd)[channel+3]/((*noise)[channel+3]+m_k*m_temperature);
 				//getBER
-				long double berEs = m_errorModel->GetBER (snr);
-				int bits = (timeNow - m_lastCheck)*m_bitrate / 4; 
-                // Divided by 4 to compensate for higher bitrate 
-                //  (see other remark at bitrate instantiation)
+				long double berEs = m_errorModel->GetBER (snr, static_cast<int>(m_phyMode));
+				int bits = static_cast<int>((timeNow - m_lastCheck) * GetBitrate());
 				for ( int it = 0; it < bits; it++)
 				{
 					if(m_random->GetValue()<berEs)
