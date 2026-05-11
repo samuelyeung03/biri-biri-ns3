@@ -266,12 +266,32 @@ BleDiagEnabled ()
       myLinkManager->SetHopIncrement (hopIncr);
       otherLinkManager->SetHopIncrement (hopIncr);
 
-      myLinkManager->SetupLink(myRole, otherLinkManager, scheduled, 
-          nbTxWindowOffset, nbConnectionInterval); 
+      myLinkManager->SetupLink(myRole, otherLinkManager, scheduled,
+          nbTxWindowOffset, nbConnectionInterval);
 
       this->AddLinkManager(myLinkManager);
       otherBBManager->AddLinkManager(otherLinkManager);
-      
+
+      // Fire HCI connection-established callbacks on both sides.
+      if (!m_connectionEstablishedCb.IsNull ())
+        {
+          Mac16Address peerAddr =
+              otherBBManager->GetNetDevice ()->GetAddress16 ();
+          m_connectionEstablishedCb (myLinkManager, peerAddr);
+        }
+      if (!otherBBManager->m_connectionEstablishedCb.IsNull ())
+        {
+          Mac16Address myAddr = this->GetNetDevice ()->GetAddress16 ();
+          otherBBManager->m_connectionEstablishedCb (otherLinkManager, myAddr);
+        }
+      // Register link-drop forwarders.
+      if (!m_linkDroppedCb.IsNull ())
+        myLinkManager->SetLinkDropCallback (
+            MakeCallback (&BleBBManager::ForwardLinkDrop, this));
+      if (!otherBBManager->m_linkDroppedCb.IsNull ())
+        otherLinkManager->SetLinkDropCallback (
+            MakeCallback (&BleBBManager::ForwardLinkDrop, otherBBManager));
+
       return myLinkManager->GetAssociatedLink();
     }
 
@@ -493,6 +513,20 @@ BleDiagEnabled ()
       return m_linkManagers.size();
     }
 
+  void
+    BleBBManager::SetConnectionEstablishedCallback (
+        Callback<void, Ptr<BleLinkManager>, Mac16Address> cb)
+    {
+      m_connectionEstablishedCb = cb;
+    }
+
+  void
+    BleBBManager::SetLinkDroppedCallback (
+        Callback<void, Ptr<BleLinkManager>> cb)
+    {
+      m_linkDroppedCb = cb;
+    }
+
    void
     BleBBManager::TryAgain()
     {
@@ -680,6 +714,13 @@ BleDiagEnabled ()
        } // Queue was not empty
        NS_LOG_INFO( "Queue is empty");
      }
+
+  void
+    BleBBManager::ForwardLinkDrop (Ptr<BleLinkManager> lm)
+    {
+      if (!m_linkDroppedCb.IsNull ())
+        m_linkDroppedCb (lm);
+    }
 
  }
 

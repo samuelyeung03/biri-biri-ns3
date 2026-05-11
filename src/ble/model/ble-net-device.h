@@ -51,6 +51,7 @@ class BlePhy;
 class SpectrumChannel;
 class Channel;
 class QueueItem;
+class BleHciController;
 class BleChannel;
 class SpectrumErrorModel;
 class BleBBManager;
@@ -193,13 +194,20 @@ public:
   
   Mac16Address GetAddress16 (void) const;
 
- 
+
   Ptr<DropTailQueue<QueueItem>> GetQueue (void);
   Ptr<BleBBManager> GetBBManager();
   void SetBBManager(Ptr<BleBBManager> bbManager);
 
   Ptr<BleLinkManager> GetLinkManager();
   void SetLinkManager(Ptr<BleLinkManager> linkManager);
+
+  // HCI controller (optional — null if HCI layer not installed)
+  Ptr<BleHciController> GetHciController () const;
+  void SetHciController (Ptr<BleHciController> ctrl);
+
+  // Callback fired by NotifyReceptionEndOk for the HCI ACL path.
+  void SetHciAclReceivedCallback (Callback<void, Ptr<Packet>, Mac16Address> cb);
 
   Ptr<BleLinkController> GetLinkController();
   void SetLinkController(Ptr<BleLinkController> linkController);
@@ -235,12 +243,14 @@ protected:
   NetDevice::PromiscReceiveCallback m_promiscRxCallback;
 	
 // Associated objects
-  Ptr<BleBBManager> m_bbManager; 
+  Ptr<BleBBManager> m_bbManager;
   //<! the BroadBand manager associated to this device.
-  Ptr<BleLinkController> m_linkController; 
+  Ptr<BleLinkController> m_linkController;
   //<! the link controller associated to this device.
-  Ptr<BleLinkManager> m_linkManager; 
+  Ptr<BleLinkManager> m_linkManager;
   //<! the link manager associated to this device.
+  Ptr<BleHciController> m_hciController; //!< HCI controller (optional)
+  Callback<void, Ptr<Packet>, Mac16Address> m_hciAclReceivedCallback;
 	
 
 };

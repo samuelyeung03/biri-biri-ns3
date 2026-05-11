@@ -42,6 +42,7 @@
 #include "ble-link-manager.h"
 #include "ble-link-controller.h"
 #include "ble-net-device.h"
+#include "ble-hci-controller.h"
 #include "ns3/llc-snap-header.h"
 #include "ns3/aloha-noack-mac-header.h"
 #include <ns3/random-variable-stream.h>
@@ -678,7 +679,13 @@ BleDiagEnabled ()
 																			dest_addr,
 																			packetType);
 								}
-				Simulator::ScheduleNow(&BleBBManager::TryAgain, 
+				// HCI ACL upcall (only when HCI layer is installed)
+				if (!m_hciAclReceivedCallback.IsNull ())
+				{
+					m_hciAclReceivedCallback (ConstCast<Packet> (packet_copy),
+					    Mac16Address::ConvertFrom (src_addr));
+				}
+				Simulator::ScheduleNow(&BleBBManager::TryAgain,
                     this->GetBBManager());
 			}
 			else // Received packet is not for me
@@ -686,4 +693,26 @@ BleDiagEnabled ()
               NS_LOG_INFO ("Arrived packet was not for me");
 			}
 		}
+
+  // ── HCI controller accessors ──────────────────────────────────────────
+
+  Ptr<BleHciController>
+  BleNetDevice::GetHciController () const
+  {
+    return m_hciController;
+  }
+
+  void
+  BleNetDevice::SetHciController (Ptr<BleHciController> ctrl)
+  {
+    m_hciController = ctrl;
+  }
+
+  void
+  BleNetDevice::SetHciAclReceivedCallback (
+      Callback<void, Ptr<Packet>, Mac16Address> cb)
+  {
+    m_hciAclReceivedCallback = cb;
+  }
+
 } // namespace ns3

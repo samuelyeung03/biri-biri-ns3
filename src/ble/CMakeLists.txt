@@ -11,7 +11,11 @@ build_lib(
 		model/ble-link-manager.cc
 		model/ble-mac-header.cc
 		model/ble-application.cc
+		model/ble-advertising-manager.cc
+		model/ble-hci-controller.cc
+		model/ble-hci-host.cc
 		helper/ble-helper.cc
+		helper/ble-hci-helper.cc
 	HEADER_FILES
 		model/constants.h
 		model/ble-error-model.h
@@ -24,7 +28,12 @@ build_lib(
 		model/ble-link-manager.h
 		model/ble-mac-header.h
 		model/ble-application.h
+		model/ble-hci-types.h
+		model/ble-advertising-manager.h
+		model/ble-hci-controller.h
+		model/ble-hci-host.h
 		helper/ble-helper.h
+		helper/ble-hci-helper.h
 	LIBRARIES_TO_LINK
 		${libcore}
 		${libnetwork}

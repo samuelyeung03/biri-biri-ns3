@@ -20,14 +20,18 @@ def build(bld):
         'model/ble-link-manager.cc',
         'model/ble-mac-header.cc',
         'model/ble-application.cc',
+        'model/ble-advertising-manager.cc',
+        'model/ble-hci-controller.cc',
+        'model/ble-hci-host.cc',
         'helper/ble-helper.cc',
-      #  'helper/ble-helper-lorabased.cc',
+        'helper/ble-hci-helper.cc',
         ]
 
     module_test = bld.create_ns3_module_test_library('ble')
     module_test.source = [
         'test/ble-test-suite.cc',
         'test/ble-test-suite-broadcast.cc',
+        'test/ble-test-suite-hci.cc',
         ]
 
     headers = bld(features='ns3header')
@@ -44,8 +48,12 @@ def build(bld):
         'model/ble-link-manager.h',
         'model/ble-mac-header.h',
         'model/ble-application.h',
+        'model/ble-hci-types.h',
+        'model/ble-advertising-manager.h',
+        'model/ble-hci-controller.h',
+        'model/ble-hci-host.h',
         'helper/ble-helper.h',
-        #'helper/ble-helper-lorabased.h',
+        'helper/ble-hci-helper.h',
         ]
 
     if bld.env.ENABLE_EXAMPLES:

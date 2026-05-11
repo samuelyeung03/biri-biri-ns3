@@ -113,6 +113,14 @@ namespace ns3 {
 
       void TryAgain();
 
+      // ── HCI upcall callbacks ──────────────────────────────────────────
+      // Fired after CreateLinkScheduled completes (both LMs ready).
+      void SetConnectionEstablishedCallback (
+          Callback<void, Ptr<BleLinkManager>, Mac16Address> cb);
+      // Fired when a link is dropped (supervision timeout or explicit disconnect).
+      void SetLinkDroppedCallback (
+          Callback<void, Ptr<BleLinkManager>> cb);
+
       /*
        * Checks if there is a new item in the netdevice queue qnd
        * forwards this item to the right LinkManager's queue.
@@ -160,14 +168,21 @@ namespace ns3 {
       Ptr<BleLinkManager> m_cigMasterLm;
       Ptr<BleLinkManager> m_cigSlaveLm;
       Time                m_cigIsoInterval;
-      EventId             m_cigTimer;         // periodic anchor-point event
-      EventId             m_cigRetry;         // within-ISO retry when busy
-      uint32_t            m_cigBusyMissCount = 0; // #times CigFire deferred
+      EventId             m_cigTimer;
+      EventId             m_cigRetry;
+      uint32_t            m_cigBusyMissCount = 0;
 
-      void CigFire ();    // called every ISO_Interval
-      void CigRetry ();   // retry after current CE clears
+      void CigFire ();
+      void CigRetry ();
       Ptr<BleNetDevice> m_netDevice;
-      std::list<Ptr<BleLinkManager>> m_linkManagers; 
+      std::list<Ptr<BleLinkManager>> m_linkManagers;
+
+      // HCI upcall callbacks
+      Callback<void, Ptr<BleLinkManager>, Mac16Address> m_connectionEstablishedCb;
+      Callback<void, Ptr<BleLinkManager>>               m_linkDroppedCb;
+
+      // Forwards BleLinkManager::DropLink callback to m_linkDroppedCb.
+      void ForwardLinkDrop (Ptr<BleLinkManager> lm);
 
       // The LinkManager that has control over the device
       // at this moment
