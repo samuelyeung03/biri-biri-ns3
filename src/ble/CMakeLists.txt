@@ -34,6 +34,10 @@ build_lib(
 		model/ble-hci-host.h
 		helper/ble-helper.h
 		helper/ble-hci-helper.h
+	TEST_SOURCES
+		test/ble-test-suite.cc
+		test/ble-test-suite-broadcast.cc
+		test/ble-test-suite-hci.cc
 	LIBRARIES_TO_LINK
 		${libcore}
 		${libnetwork}
