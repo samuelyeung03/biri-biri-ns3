@@ -65,6 +65,9 @@ public:
 private:
   // ciUnits → set of occupied slot indices
   std::unordered_map<uint32_t, std::set<uint32_t>> m_occupiedSlots;
+  // Counter for generating unique slot-map keys for non-audio links.
+  // Member (not static) so Reset() clears it between simulation runs.
+  uint32_t m_bgCounter{0};
 };
 
 } // namespace ns3

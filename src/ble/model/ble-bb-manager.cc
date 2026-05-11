@@ -574,12 +574,12 @@ BleDiagEnabled ()
       masterLm->SetCigManaged (true);
       slaveLm->SetCigManaged  (true);
 
-      std::cout << "CIG_START t=" << Simulator::Now ().GetSeconds ()
+      NS_LOG_DEBUG ("CIG_START t=" << Simulator::Now ().GetSeconds ()
           << "s  masterBBM=" << this
           << "  masterLM=" << masterLm
           << "  slaveLM="  << slaveLm
           << "  masterCigMgd=" << masterLm->IsCigManaged ()
-          << "  slaveCigMgd="  << slaveLm->IsCigManaged () << std::endl;
+          << "  slaveCigMgd="  << slaveLm->IsCigManaged ());
 
       Time delay = anchorTime - Simulator::Now ();
       if (delay < Time (0)) delay = Time (0);
@@ -625,11 +625,11 @@ BleDiagEnabled ()
         if (!m_cigMasterLm->GetQueue()->IsEmpty()
             || !m_cigSlaveLm->GetQueue()->IsEmpty())
         {
-          std::cout << "CIG_FIRE t=" << Simulator::Now ().GetSeconds ()
+          NS_LOG_DEBUG ("CIG_FIRE t=" << Simulator::Now ().GetSeconds ()
               << "s  mN=" << m_cigMasterLm->GetBBManager()->GetNetDevice()->GetNode()->GetId()
               << "  sN=" << m_cigSlaveLm->GetBBManager()->GetNetDevice()->GetNode()->GetId()
               << "  mQ=" << (m_cigMasterLm->GetQueue()->IsEmpty() ? 0 : 1)
-              << "  sQ=" << (m_cigSlaveLm->GetQueue()->IsEmpty() ? 0 : 1) << std::endl;
+              << "  sQ=" << (m_cigSlaveLm->GetQueue()->IsEmpty() ? 0 : 1));
         }
         m_cigSlaveLm->StartTransmitWindow ();
         m_cigMasterLm->StartTransmitWindow ();
@@ -677,13 +677,9 @@ BleDiagEnabled ()
          BleMacHeader macheader;
          packet->PeekHeader(macheader);
          Mac16Address destAddr = macheader.GetDestAddr();
-         // Coarse-grain trace: any packet routed at this BBM after t=2.9s
-         if (Simulator::Now () >= Seconds (2.9))
-         {
-           std::cout << "BB_PKT t=" << Simulator::Now ().GetSeconds ()
-               << "s node=" << this->GetNetDevice()->GetNode()->GetId()
-               << " dst=" << destAddr << std::endl;
-         }
+         NS_LOG_DEBUG ("BB_PKT t=" << Simulator::Now ().GetSeconds ()
+             << "s node=" << this->GetNetDevice()->GetNode()->GetId()
+             << " dst=" << destAddr);
          if (BleDiagEnabled ())
          {
            NS_LOG_UNCOND ("BLE_DIAG BB_DEQUEUE t=" << Simulator::Now ().GetSeconds ()
@@ -717,16 +713,11 @@ BleDiagEnabled ()
                continue;
              }
            bool enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
-           // Diagnostic: confirm packet reaches cigManaged LM queues
-           if (activeLinkManager->IsCigManaged ())
-           {
-             std::cout << "BB_TO_CIGMGD t=" << Simulator::Now ().GetSeconds ()
-                 << "s node=" << this->GetNetDevice()->GetNode()->GetId()
-                 << " dst=" << destAddr
-                 << " enqOk=" << enqOk
-                 << " lmQsz=" << (activeLinkManager->GetQueue()->IsEmpty() ? 0 : 1)
-                 << std::endl;
-           }
+           NS_LOG_DEBUG ("BB_TO_LM t=" << Simulator::Now ().GetSeconds ()
+               << "s node=" << this->GetNetDevice()->GetNode()->GetId()
+               << " dst=" << destAddr
+               << " cigManaged=" << activeLinkManager->IsCigManaged ()
+               << " enqOk=" << enqOk);
            if (BleDiagEnabled ())
            {
              NS_LOG_UNCOND ("BLE_DIAG BB_TO_LM t=" << Simulator::Now ().GetSeconds ()

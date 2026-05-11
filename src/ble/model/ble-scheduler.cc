@@ -69,9 +69,9 @@ BleScheduler::AssignSlot (uint32_t ciUnits)
   uint32_t mapKey = ciUnits;
   if (priority != LinkPriority::AUDIO)
     {
-      // Append a counter to make the key unique per link.
-      static uint32_t s_bgCounter = 0;
-      mapKey = (ciUnits << 16) | (++s_bgCounter & 0xFFFFu);
+      // Append a per-instance counter to make the key unique per link.
+      // Using a member variable (not static) so Reset() clears it.
+      mapKey = (ciUnits << 16) | (++m_bgCounter & 0xFFFFu);
     }
 
   auto& occupied = m_occupiedSlots[mapKey];
@@ -128,6 +128,7 @@ void
 BleScheduler::Reset ()
 {
   m_occupiedSlots.clear ();
+  m_bgCounter = 0;
 }
 
 } // namespace ns3

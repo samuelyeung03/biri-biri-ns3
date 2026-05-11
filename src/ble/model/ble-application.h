@@ -76,7 +76,7 @@ namespace ns3 {
 			Ptr<Socket> m_socket;		
               //!< The socket for this application. 
               // It sends directly to the netdevice (no routing!)
-			uint8_t m_dataSize;		//!< The size of an empty message
+			uint16_t m_dataSize;	//!< Packet payload size in bytes (max 65535)
 			uint8_t m_port;			
               //!< The port to use (this is equal to the port MAC field in Ble)
 			Time m_interPacketTime;	//!< The time between two packets

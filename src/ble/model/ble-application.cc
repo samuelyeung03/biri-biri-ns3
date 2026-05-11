@@ -67,10 +67,10 @@ namespace ns3 {
 						TimeValue (MicroSeconds (0)),
 						MakeTimeAccessor (&BleApplication::m_timeOffset),
 						MakeTimeChecker ())
-				.AddAttribute ("DataSize", "Data size of each packet",
+				.AddAttribute ("DataSize", "Packet payload size in bytes (1–65535)",
 						UintegerValue (50),
 						MakeUintegerAccessor (&BleApplication::m_dataSize),
-						MakeUintegerChecker<uint8_t> ())
+						MakeUintegerChecker<uint16_t> (1, 65535))
 				.AddAttribute ("Port", "Port number to be used",
 						UintegerValue (0),
 						MakeUintegerAccessor (&BleApplication::m_port),
