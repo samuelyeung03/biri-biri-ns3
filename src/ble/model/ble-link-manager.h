@@ -32,6 +32,7 @@
 #include <ns3/nstime.h>
 #include <ns3/constants.h>
 #include <ns3/packet.h>
+#include <ns3/ble-phy.h>
 #include <ns3/simulator.h>
 #include <ns3/multi-model-spectrum-channel.h>
 
@@ -110,6 +111,15 @@ namespace ns3 {
       // CIS support: cancel any pending window timer and start a CE immediately.
       // Used by the --biri-biri CIS path upgrade to trigger on-demand forwarding.
       void TriggerWindowNow ();
+
+      // PHY update procedure (BLE 5.x Vol 6, Part B §5.1.10).
+      // Switches the PHY on the associated BlePhy and reschedules the next CE.
+      void RequestPhyUpdate (BlePhy::PhyMode newMode);
+
+      // Connection parameter update (BLE spec Vol 6 Part B §5.1.7).
+      // Updates the connection interval and reschedules the next CE so the
+      // new interval takes effect immediately (mirrors LL_CONNECTION_UPDATE_IND).
+      void UpdateConnInterval (Time newInterval);
 
       // CIS support: cancel the pending CE timer and reschedule it to fire at
       // an exact absolute simulation time.  Used after a triggered-early CE to

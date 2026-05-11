@@ -501,12 +501,17 @@ void BleHciController::HandleLeConnUpdate (const HciLeConnUpdateParams& p)
     { SendCommandStatus (HCI_ERROR_UNKNOWN_CONN_ID, HCI_OP_LE_CONN_UPDATE); return; }
   SendCommandStatus (HCI_SUCCESS, HCI_OP_LE_CONN_UPDATE);
   Ptr<BleLinkManager> lm = it->second;
-  lm->SetConnInterval (MicroSeconds (p.connIntervalMin * 1250));
+  // UpdateConnInterval cancels the pending CE and reschedules with the new
+  // interval, mirroring LL_CONNECTION_UPDATE_IND (Vol 6 Part B §5.1.7).
+  lm->UpdateConnInterval (MicroSeconds (p.connIntervalMin * 1250));
+  if (p.supervisionTimeout > 0)
+    lm->SetConnSupervisionTimeout (MicroSeconds (
+        static_cast<uint64_t> (p.supervisionTimeout) * 10000u));
   HciLeConnectionUpdateCompleteParams evt{};
-  evt.status           = HCI_SUCCESS;
-  evt.connectionHandle = p.connectionHandle;
-  evt.connInterval     = p.connIntervalMin;
-  evt.connLatency      = p.connLatency;
+  evt.status             = HCI_SUCCESS;
+  evt.connectionHandle   = p.connectionHandle;
+  evt.connInterval       = p.connIntervalMin;
+  evt.connLatency        = p.connLatency;
   evt.supervisionTimeout = p.supervisionTimeout;
   SendLeMetaEvent (HCI_LE_SUBEVENT_CONNECTION_UPDATE_COMPLETE, &evt, sizeof (evt));
 }
@@ -588,8 +593,15 @@ void BleHciController::HandleLeCreateCis (const HciLeCreateCisParams& p)
             { peerBBM = bbm; break; }
         }
       if (!peerBBM) continue;
-      Ptr<BleLinkManager> slaveLm =
-          peerBBM->GetLinkManager (myAddr);
+      Ptr<BleLinkManager> slaveLm = peerBBM->GetLinkManager (myAddr);
+      // GetLinkManager returns nullptr when no link exists — guard before
+      // passing to StartCig to prevent a crash on the first CigFire.
+      if (slaveLm == nullptr)
+        {
+          NS_LOG_WARN ("HandleLeCreateCis: slave LM not found for CIS entry "
+                       << (int)i << " — skipping");
+          continue;
+        }
       // Start CIG on master side; ISO_Interval = connInterval.
       Time isoInterval = masterLm->GetConnInterval ();
       m_netDevice->GetBBManager ()->StartCig (

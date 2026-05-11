@@ -776,6 +776,18 @@ namespace ns3 {
      }
 
    void
+     BleLinkManager::UpdateConnInterval (Time newInterval)
+     {
+       NS_LOG_FUNCTION (this << newInterval);
+       SetConnInterval (newInterval);
+       // Cancel the pending CE and reschedule with the new interval so it
+       // takes effect immediately (mirrors LL_CONNECTION_UPDATE_IND behaviour,
+       // Vol 6 Part B §5.1.7).
+       m_nextWindow.Cancel ();
+       PrepareNextTransmitWindow ();
+     }
+
+   void
      BleLinkManager::RescheduleAbsolute (Time absoluteTime)
      {
        NS_LOG_FUNCTION (this << absoluteTime);
