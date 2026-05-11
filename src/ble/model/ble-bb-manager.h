@@ -28,6 +28,7 @@
 #include <ns3/object.h>
 #include <ns3/ble-phy.h>
 #include <ns3/ble-link-manager.h>
+#include <ns3/ble-scheduler.h>
 
 #include <ns3/generic-phy.h>
 
@@ -35,6 +36,7 @@
 #include <ns3/pointer.h>
 #include <ns3/packet.h>
 #include <ns3/simulator.h>
+#include <unordered_map>
 
 #include <ns3/constants.h>
 
@@ -121,6 +123,9 @@ namespace ns3 {
       void SetLinkDroppedCallback (
           Callback<void, Ptr<BleLinkManager>> cb);
 
+      // Access the slot scheduler (e.g. for tests or diagnostics).
+      Ptr<BleScheduler> GetScheduler () const;
+
       /*
        * Checks if there is a new item in the netdevice queue qnd
        * forwards this item to the right LinkManager's queue.
@@ -183,6 +188,13 @@ namespace ns3 {
 
       // Forwards BleLinkManager::DropLink callback to m_linkDroppedCb.
       void ForwardLinkDrop (Ptr<BleLinkManager> lm);
+
+      // Slot scheduler — one per device, created in constructor.
+      Ptr<BleScheduler> m_scheduler;
+
+      // Tracks which slot was assigned to each LM so it can be released on drop.
+      struct SlotRecord { uint32_t ciUnits; uint32_t slotOffset; };
+      std::unordered_map<BleLinkManager*, SlotRecord> m_slotMap;
 
       // The LinkManager that has control over the device
       // at this moment

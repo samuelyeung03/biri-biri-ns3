@@ -379,6 +379,209 @@ private:
   }
 };
 
+// ── Test case 6: scheduler — two peripherals connect to same central ──────
+// Each peripheral is a separate initiator with its own scheduler.
+// Both connections must succeed; each initiator's scheduler assigns slot 0
+// independently (correct — they manage different radios).
+
+class BleHciTestCase6 : public TestCase
+{
+public:
+  BleHciTestCase6 ()
+    : TestCase ("Scheduler: two peripherals connect to same central without crash") {}
+
+private:
+  void DoRun () override
+  {
+    NodeContainer nodes;
+    nodes.Create (3);
+
+    MobilityHelper mob;
+    mob.SetMobilityModel ("ns3::ConstantPositionMobilityModel");
+    mob.Install (nodes);
+    nodes.Get (0)->GetObject<MobilityModel> ()->SetPosition (Vector (0, 0, 0));
+    nodes.Get (1)->GetObject<MobilityModel> ()->SetPosition (Vector (3, 0, 0));
+    nodes.Get (2)->GetObject<MobilityModel> ()->SetPosition (Vector (6, 0, 0));
+
+    Ptr<SingleModelSpectrumChannel> ch = CreateObject<SingleModelSpectrumChannel> ();
+    ch->AddPropagationLossModel (CreateObject<LogDistancePropagationLossModel> ());
+    ch->SetPropagationDelayModel (
+        CreateObject<ConstantSpeedPropagationDelayModel> ());
+
+    BleHelper bleHelper;
+    bleHelper.SetChannel (ch);
+    NetDeviceContainer devs = bleHelper.Install (nodes);
+
+    DynamicCast<BleNetDevice> (devs.Get (0))->SetAddress (Mac16Address ("00:0A"));
+    DynamicCast<BleNetDevice> (devs.Get (1))->SetAddress (Mac16Address ("00:0B"));
+    DynamicCast<BleNetDevice> (devs.Get (2))->SetAddress (Mac16Address ("00:0C"));
+
+    std::vector<Ptr<BleHciHost>> hosts = BleHciHelper::Install (devs);
+
+    // Node 0 advertises.
+    HciLeSetAdvParamsParams advParams{};
+    advParams.advType       = HCI_ADV_TYPE_IND;
+    advParams.advChannelMap = 0x07;
+    hosts[0]->LeSetAdvertisingParameters (advParams);
+    hosts[0]->LeSetAdvertisingEnable (true);
+
+    uint16_t h1 = HCI_HANDLE_INVALID, h2 = HCI_HANDLE_INVALID;
+    hosts[1]->SetConnectionCompleteCallback (
+        [&] (const HciLeConnectionCompleteParams& e) {
+          if (e.status == HCI_SUCCESS) h1 = e.connectionHandle;
+        });
+    hosts[2]->SetConnectionCompleteCallback (
+        [&] (const HciLeConnectionCompleteParams& e) {
+          if (e.status == HCI_SUCCESS) h2 = e.connectionHandle;
+        });
+
+    hosts[1]->LeSetScanEnable (true);
+    HciLeCreateConnParams cp1{};
+    cp1.peerAddress[0] = 0x00; cp1.peerAddress[1] = 0x0A;
+    cp1.connIntervalMin = 6; cp1.connIntervalMax = 6;
+    cp1.supervisionTimeout = 100;
+    hosts[1]->LeCreateConnection (cp1);
+
+    hosts[2]->LeSetScanEnable (true);
+    HciLeCreateConnParams cp2{};
+    cp2.peerAddress[0] = 0x00; cp2.peerAddress[1] = 0x0A;
+    cp2.connIntervalMin = 6; cp2.connIntervalMax = 6;
+    cp2.supervisionTimeout = 100;
+    hosts[2]->LeCreateConnection (cp2);
+
+    Simulator::Stop (MilliSeconds (50));
+    Simulator::Run ();
+
+    // Both connections must succeed — scheduler must not crash.
+    NS_TEST_ASSERT_MSG_NE (h1, HCI_HANDLE_INVALID, "Node 1 did not connect");
+    NS_TEST_ASSERT_MSG_NE (h2, HCI_HANDLE_INVALID, "Node 2 did not connect");
+
+    // Each initiator's scheduler assigned slot 0 (independent radios — correct).
+    Ptr<BleBBManager> bbm1 =
+        DynamicCast<BleNetDevice> (devs.Get (1))->GetBBManager ();
+    Ptr<BleBBManager> bbm2 =
+        DynamicCast<BleNetDevice> (devs.Get (2))->GetBBManager ();
+    NS_TEST_ASSERT_MSG_NE (bbm1->GetScheduler (), nullptr, "BBM1 has no scheduler");
+    NS_TEST_ASSERT_MSG_NE (bbm2->GetScheduler (), nullptr, "BBM2 has no scheduler");
+
+    Simulator::Destroy ();
+    BleAdvertisingManager::GetInstance ().Reset ();
+  }
+};
+
+// ── Test case 6b: single central initiates two audio links ───────────────
+
+class BleHciTestCase6b : public TestCase
+{
+public:
+  BleHciTestCase6b ()
+    : TestCase ("Scheduler: central with two audio links gets non-overlapping slots") {}
+
+private:
+  void DoRun () override
+  {
+    // Node 0 = central (initiates both connections)
+    // Node 1 = peripheral A
+    // Node 2 = peripheral B
+    NodeContainer nodes;
+    nodes.Create (3);
+
+    MobilityHelper mob;
+    mob.SetMobilityModel ("ns3::ConstantPositionMobilityModel");
+    mob.Install (nodes);
+    nodes.Get (0)->GetObject<MobilityModel> ()->SetPosition (Vector (0, 0, 0));
+    nodes.Get (1)->GetObject<MobilityModel> ()->SetPosition (Vector (3, 0, 0));
+    nodes.Get (2)->GetObject<MobilityModel> ()->SetPosition (Vector (6, 0, 0));
+
+    Ptr<SingleModelSpectrumChannel> ch = CreateObject<SingleModelSpectrumChannel> ();
+    ch->AddPropagationLossModel (CreateObject<LogDistancePropagationLossModel> ());
+    ch->SetPropagationDelayModel (
+        CreateObject<ConstantSpeedPropagationDelayModel> ());
+
+    BleHelper bleHelper;
+    bleHelper.SetChannel (ch);
+    NetDeviceContainer devs = bleHelper.Install (nodes);
+
+    DynamicCast<BleNetDevice> (devs.Get (0))->SetAddress (Mac16Address ("00:10"));
+    DynamicCast<BleNetDevice> (devs.Get (1))->SetAddress (Mac16Address ("00:11"));
+    DynamicCast<BleNetDevice> (devs.Get (2))->SetAddress (Mac16Address ("00:12"));
+
+    std::vector<Ptr<BleHciHost>> hosts = BleHciHelper::Install (devs);
+
+    // Peripherals advertise.
+    HciLeSetAdvParamsParams advParams{};
+    advParams.advType       = HCI_ADV_TYPE_IND;
+    advParams.advChannelMap = 0x07;
+    hosts[1]->LeSetAdvertisingParameters (advParams);
+    hosts[1]->LeSetAdvertisingEnable (true);
+    hosts[2]->LeSetAdvertisingParameters (advParams);
+    hosts[2]->LeSetAdvertisingEnable (true);
+
+    const uint16_t CI_AUDIO = 6; // 7.5 ms — AUDIO priority
+
+    uint16_t h1 = HCI_HANDLE_INVALID, h2 = HCI_HANDLE_INVALID;
+    hosts[0]->SetConnectionCompleteCallback (
+        [&] (const HciLeConnectionCompleteParams& e) {
+          if (e.status == HCI_SUCCESS)
+            {
+              if (h1 == HCI_HANDLE_INVALID) h1 = e.connectionHandle;
+              else                          h2 = e.connectionHandle;
+            }
+        });
+
+    // Central scans and connects to both peripherals.
+    hosts[0]->LeSetScanEnable (true);
+
+    HciLeCreateConnParams cp1{};
+    cp1.peerAddress[0]  = 0x00;
+    cp1.peerAddress[1]  = 0x11;
+    cp1.connIntervalMin = CI_AUDIO;
+    cp1.connIntervalMax = CI_AUDIO;
+    cp1.supervisionTimeout = 100;
+    hosts[0]->LeCreateConnection (cp1);
+
+    HciLeCreateConnParams cp2{};
+    cp2.peerAddress[0]  = 0x00;
+    cp2.peerAddress[1]  = 0x12;
+    cp2.connIntervalMin = CI_AUDIO;
+    cp2.connIntervalMax = CI_AUDIO;
+    cp2.supervisionTimeout = 100;
+    hosts[0]->LeCreateConnection (cp2);
+
+    Simulator::Stop (MilliSeconds (50));
+    Simulator::Run ();
+
+    NS_TEST_ASSERT_MSG_NE (h1, HCI_HANDLE_INVALID, "First connection failed");
+    NS_TEST_ASSERT_MSG_NE (h2, HCI_HANDLE_INVALID, "Second connection failed");
+
+    // Read back offsets from the central's BBM.
+    Ptr<BleBBManager> bbm0 =
+        DynamicCast<BleNetDevice> (devs.Get (0))->GetBBManager ();
+
+    Mac16Address addr1 = DynamicCast<BleNetDevice> (devs.Get (1))->GetAddress16 ();
+    Mac16Address addr2 = DynamicCast<BleNetDevice> (devs.Get (2))->GetAddress16 ();
+
+    Ptr<BleLinkManager> lm1 = bbm0->GetLinkManager (addr1);
+    Ptr<BleLinkManager> lm2 = bbm0->GetLinkManager (addr2);
+
+    NS_TEST_ASSERT_MSG_NE (lm1, nullptr, "LM1 not found on central");
+    NS_TEST_ASSERT_MSG_NE (lm2, nullptr, "LM2 not found on central");
+
+    Time offset1 = lm1->GetTransmitWindowOffset ();
+    Time offset2 = lm2->GetTransmitWindowOffset ();
+
+    NS_LOG_UNCOND ("Scheduler TC6b: offset1=" << offset1.GetMicroSeconds ()
+                   << "us  offset2=" << offset2.GetMicroSeconds () << "us");
+
+    // The central's scheduler must assign different slots to the two links.
+    NS_TEST_ASSERT_MSG_NE (offset1.GetMicroSeconds (), offset2.GetMicroSeconds (),
+        "Scheduler assigned the same TX window offset to both links on the central");
+
+    Simulator::Destroy ();
+    BleAdvertisingManager::GetInstance ().Reset ();
+  }
+};
+
 // ── Test suite registration ───────────────────────────────────────────────
 
 class BleHciTestSuite : public TestSuite
@@ -387,11 +590,13 @@ public:
   BleHciTestSuite ()
     : TestSuite ("ble-hci", Type::UNIT)
   {
-    AddTestCase (new BleHciTestCase1, TestCase::Duration::QUICK);
-    AddTestCase (new BleHciTestCase2, TestCase::Duration::QUICK);
-    AddTestCase (new BleHciTestCase3, TestCase::Duration::QUICK);
-    AddTestCase (new BleHciTestCase4, TestCase::Duration::QUICK);
-    AddTestCase (new BleHciTestCase5, TestCase::Duration::QUICK);
+    AddTestCase (new BleHciTestCase1,  TestCase::Duration::QUICK);
+    AddTestCase (new BleHciTestCase2,  TestCase::Duration::QUICK);
+    AddTestCase (new BleHciTestCase3,  TestCase::Duration::QUICK);
+    AddTestCase (new BleHciTestCase4,  TestCase::Duration::QUICK);
+    AddTestCase (new BleHciTestCase5,  TestCase::Duration::QUICK);
+    AddTestCase (new BleHciTestCase6,  TestCase::Duration::QUICK);
+    AddTestCase (new BleHciTestCase6b, TestCase::Duration::QUICK);
   }
 };
 

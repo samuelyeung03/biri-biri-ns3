@@ -14,6 +14,7 @@ build_lib(
 		model/ble-advertising-manager.cc
 		model/ble-hci-controller.cc
 		model/ble-hci-host.cc
+		model/ble-scheduler.cc
 		helper/ble-helper.cc
 		helper/ble-hci-helper.cc
 	HEADER_FILES
@@ -32,6 +33,7 @@ build_lib(
 		model/ble-advertising-manager.h
 		model/ble-hci-controller.h
 		model/ble-hci-host.h
+		model/ble-scheduler.h
 		helper/ble-helper.h
 		helper/ble-hci-helper.h
 	TEST_SOURCES

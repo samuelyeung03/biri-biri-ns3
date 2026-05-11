@@ -9,6 +9,7 @@
 #include "ns3/ble-hci-controller.h"
 #include "ns3/ble-hci-host.h"
 #include "ns3/ble-advertising-manager.h"
+#include "ns3/ble-scheduler.h"
 #include "ns3/ble-net-device.h"
 #include "ns3/ble-bb-manager.h"
 #include "ns3/ble-link-manager.h"

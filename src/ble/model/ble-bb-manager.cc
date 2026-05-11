@@ -20,6 +20,7 @@
 
 
 #include "ble-bb-manager.h"
+#include "ble-scheduler.h"
 #include <ns3/ble-net-device.h>
 #include <ns3/ble-phy.h>
 #include <ns3/ble-link-controller.h>
@@ -67,6 +68,7 @@ BleDiagEnabled ()
   BleBBManager::BleBBManager ()
   {
     NS_LOG_FUNCTION (this);
+    m_scheduler = CreateObject<BleScheduler> ();
   }
 
   BleBBManager::~BleBBManager ()
@@ -269,6 +271,27 @@ BleDiagEnabled ()
       myLinkManager->SetupLink(myRole, otherLinkManager, scheduled,
           nbTxWindowOffset, nbConnectionInterval);
 
+      // ── Scheduler: assign a non-overlapping slot ──────────────────────
+      // Override the approximate offset that SetupLink computed with the
+      // correct slot-step value from the scheduler.
+      if (nbConnectionInterval > 0 && m_scheduler)
+        {
+          SlotAssignment sa = m_scheduler->AssignSlot (nbConnectionInterval);
+          Time offset = MicroSeconds (
+              static_cast<uint64_t> (sa.slotOffset) * sa.txWindowUs);
+          Time window = MicroSeconds (sa.txWindowUs);
+          myLinkManager->SetTransmitWindowOffset (offset);
+          myLinkManager->SetTransmitWindowSize   (window);
+          otherLinkManager->SetTransmitWindowOffset (offset);
+          otherLinkManager->SetTransmitWindowSize   (window);
+          // Record so ForwardLinkDrop can release the slot.
+          m_slotMap[PeekPointer (myLinkManager)] =
+              {nbConnectionInterval, sa.slotOffset};
+          NS_LOG_INFO ("BleScheduler assigned slot=" << sa.slotOffset
+                       << " window=" << sa.txWindowUs << "us"
+                       << " for CI=" << nbConnectionInterval);
+        }
+
       this->AddLinkManager(myLinkManager);
       otherBBManager->AddLinkManager(otherLinkManager);
 
@@ -285,12 +308,10 @@ BleDiagEnabled ()
           otherBBManager->m_connectionEstablishedCb (otherLinkManager, myAddr);
         }
       // Register link-drop forwarders.
-      if (!m_linkDroppedCb.IsNull ())
-        myLinkManager->SetLinkDropCallback (
-            MakeCallback (&BleBBManager::ForwardLinkDrop, this));
-      if (!otherBBManager->m_linkDroppedCb.IsNull ())
-        otherLinkManager->SetLinkDropCallback (
-            MakeCallback (&BleBBManager::ForwardLinkDrop, otherBBManager));
+      myLinkManager->SetLinkDropCallback (
+          MakeCallback (&BleBBManager::ForwardLinkDrop, this));
+      otherLinkManager->SetLinkDropCallback (
+          MakeCallback (&BleBBManager::ForwardLinkDrop, otherBBManager));
 
       return myLinkManager->GetAssociatedLink();
     }
@@ -718,8 +739,24 @@ BleDiagEnabled ()
   void
     BleBBManager::ForwardLinkDrop (Ptr<BleLinkManager> lm)
     {
+      // Release the scheduler slot for this link.
+      if (m_scheduler)
+        {
+          auto it = m_slotMap.find (PeekPointer (lm));
+          if (it != m_slotMap.end ())
+            {
+              m_scheduler->ReleaseSlot (it->second.ciUnits, it->second.slotOffset);
+              m_slotMap.erase (it);
+            }
+        }
       if (!m_linkDroppedCb.IsNull ())
         m_linkDroppedCb (lm);
+    }
+
+  Ptr<BleScheduler>
+    BleBBManager::GetScheduler () const
+    {
+      return m_scheduler;
     }
 
  }

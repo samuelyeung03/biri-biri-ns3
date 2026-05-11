@@ -475,7 +475,10 @@ void BleHciController::HandleLeCreateConn (const HciLeCreateConnParams& p)
   myBBM->CreateLinkScheduled (peerBBM,
                                BleLinkManager::Role::MASTER_ROLE,
                                true, 0, ci);
-  // OnConnectionEstablished will be called by the BBManager callback.
+  // CreateLinkScheduled is synchronous in simulation — the connection is
+  // established immediately and OnConnectionEstablished has already fired.
+  // Clear m_pendingConnect so the central can initiate another connection.
+  m_pendingConnect = false;
 }
 
 void BleHciController::HandleLeCreateConnCancel ()
