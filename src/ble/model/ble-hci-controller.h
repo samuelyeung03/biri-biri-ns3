@@ -13,6 +13,8 @@
 #include <ns3/mac16-address.h>
 #include <ns3/packet.h>
 #include "ble-hci-types.h"
+#include "ble-att-header.h"
+#include "ble-l2cap-header.h"
 #include <unordered_map>
 #include <cstdint>
 
@@ -41,11 +43,13 @@ public:
   void SendCommand (uint16_t opcode, const void* params, size_t len);
 
   // ACL data from host → controller → air.
+  // Adds L2CAP (4B) + ATT (3B) headers before passing to BleNetDevice.
   void SendAclData (uint16_t handle, Ptr<Packet> pkt);
 
   // ── Called by BleNetDevice / BleBBManager upcalls ────────────────────
   void OnConnectionEstablished (Ptr<BleLinkManager> lm, Mac16Address peer);
   void OnLinkDropped (Ptr<BleLinkManager> lm);
+  // Strips L2CAP + ATT headers then delivers payload to BleHciHost.
   void OnAclReceived (Ptr<Packet> pkt, Mac16Address src);
 
   // ── Called by BleAdvertisingManager ──────────────────────────────────
@@ -53,6 +57,11 @@ public:
 
   // ── Allocate a new connection handle ─────────────────────────────────
   uint16_t AllocHandle ();
+
+  // ── ATT characteristic handle used for ACL data writes ───────────────
+  // Default 0x0001 (first characteristic). Set by the application if needed.
+  void     SetAttHandle (uint16_t handle);
+  uint16_t GetAttHandle () const;
 
 private:
   // ── Internal dispatch ─────────────────────────────────────────────────
@@ -109,6 +118,9 @@ private:
   uint8_t            m_leEventMask[8]{0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
   uint8_t            m_defaultTxPhys{HCI_PHY_1M};
   uint8_t            m_defaultRxPhys{HCI_PHY_1M};
+  // ATT characteristic handle used when adding ATT header to outgoing ACL data.
+  // Default 0x0001 (first characteristic handle per GATT convention).
+  uint16_t           m_attHandle{0x0001};
 
   // connection handle ↔ link manager
   std::unordered_map<uint16_t, Ptr<BleLinkManager>> m_handleToLm;

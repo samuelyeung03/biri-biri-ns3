@@ -15,6 +15,8 @@ build_lib(
 		model/ble-hci-controller.cc
 		model/ble-hci-host.cc
 		model/ble-scheduler.cc
+		model/ble-att-header.cc
+		model/ble-l2cap-header.cc
 		helper/ble-helper.cc
 		helper/ble-hci-helper.cc
 	HEADER_FILES
@@ -34,6 +36,8 @@ build_lib(
 		model/ble-hci-controller.h
 		model/ble-hci-host.h
 		model/ble-scheduler.h
+		model/ble-att-header.h
+		model/ble-l2cap-header.h
 		helper/ble-helper.h
 		helper/ble-hci-helper.h
 	TEST_SOURCES

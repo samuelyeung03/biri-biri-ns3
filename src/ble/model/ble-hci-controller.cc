@@ -3,6 +3,8 @@
 #include "ble-hci-host.h"
 #include "ble-advertising-manager.h"
 #include "ble-net-device.h"
+#include "ble-att-header.h"
+#include "ble-l2cap-header.h"
 #include "ble-bb-manager.h"
 #include "ble-link-manager.h"
 #include "ble-phy.h"
@@ -709,6 +711,30 @@ void
 BleHciController::OnAclReceived (Ptr<Packet> pkt, Mac16Address src)
 {
   NS_LOG_FUNCTION (this << src);
+
+  // ── Strip L2CAP header ────────────────────────────────────────────────
+  // The L2CAP B-Frame header (4B) was added by the sender's SendAclData.
+  // We remove it here to recover the ATT PDU.
+  if (pkt->GetSize () >= 4)
+    {
+      BleL2capHeader l2capHdr;
+      pkt->RemoveHeader (l2capHdr);
+      NS_LOG_DEBUG ("L2CAP: len=" << l2capHdr.GetLength ()
+                    << " cid=0x" << std::hex << l2capHdr.GetChannelId () << std::dec);
+    }
+
+  // ── Strip ATT header ──────────────────────────────────────────────────
+  // The ATT header (3B: opcode + handle) was added by SendAclData.
+  // We remove it to deliver the raw application payload to the host.
+  if (pkt->GetSize () >= 3)
+    {
+      BleAttHeader attHdr;
+      pkt->RemoveHeader (attHdr);
+      NS_LOG_DEBUG ("ATT: opcode=0x" << std::hex
+                    << static_cast<int> (static_cast<uint8_t> (attHdr.GetOpcode ()))
+                    << " handle=0x" << attHdr.GetHandle () << std::dec);
+    }
+
   auto it = m_addrToHandle.find (AddrStr (src));
   uint16_t handle = (it != m_addrToHandle.end ())
                     ? it->second : HCI_HANDLE_INVALID;
@@ -734,8 +760,25 @@ BleHciController::SendAclData (uint16_t handle, Ptr<Packet> pkt)
           bbm->GetNetDevice ()->GetAddress16 () != myAddr)
         { peerAddr = bbm->GetNetDevice ()->GetAddress16 (); break; }
     }
+
+  // ── ATT layer (BLE Core Spec Vol 3 Part F §3.4) ───────────────────────
+  // Add ATT_WRITE_CMD header: opcode(1B=0x52) + handle(2B).
+  // This models a GATT WNR write — no ATT-level response, LL ACK only.
+  BleAttHeader attHdr (AttOpcode::WRITE_CMD, m_attHandle);
+  pkt->AddHeader (attHdr);
+
+  // ── L2CAP layer (BLE Core Spec Vol 3 Part A §3.1) ────────────────────
+  // Add L2CAP B-Frame header: length(2B) + channelId(2B=0x0004 for ATT).
+  // Length = size of the L2CAP payload (ATT PDU = ATT header + app payload).
+  BleL2capHeader l2capHdr (static_cast<uint16_t> (pkt->GetSize ()), L2CAP_CID_ATT);
+  pkt->AddHeader (l2capHdr);
+
   m_netDevice->SendFrom (pkt, myAddr, peerAddr, 0);
 }
+
+void
+BleHciController::SetAttHandle (uint16_t handle) { m_attHandle = handle; }
+uint16_t BleHciController::GetAttHandle () const  { return m_attHandle; }
 
 void
 BleHciController::DeliverLeAdvertisingReport (
