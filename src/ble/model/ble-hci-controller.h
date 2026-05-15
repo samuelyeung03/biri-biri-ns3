@@ -58,6 +58,10 @@ public:
   // ── Allocate a new connection handle ─────────────────────────────────
   uint16_t AllocHandle ();
 
+  // Look up the HCI connection handle for a peer address.
+  // Returns 0xFFFF if no connection exists for that address.
+  uint16_t GetHandleForAddress (const Mac16Address& peer) const;
+
   // ── ATT characteristic handle used for ACL data writes ───────────────
   // Default 0x0001 (first characteristic). Set by the application if needed.
   void     SetAttHandle (uint16_t handle);

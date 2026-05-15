@@ -107,11 +107,26 @@ namespace ns3 {
 
       uint32_t CountLinks ();
 
+      // Iterate all link managers (both master and slave roles).
+      const std::list<Ptr<BleLinkManager>>& GetAllLinkManagers () const
+      { return m_linkManagers; }
+
       // Returns the minimum time remaining before any MASTER-role link manager
       // (other than `exclude`) fires its next connection event.  Returns
       // Time::Max() when there are no other master LMs, or when the next CE
       // already lies in the past (shouldn't normally happen).
       Time GetMinTimeUntilNextMasterCe (Ptr<BleLinkManager> exclude);
+
+      // Returns the staggered TX-window offset for triggerLm (always 0 = slot 0).
+      // Called from UpdateConnInterval before the pending update is stored.
+      Time ComputeStaggerOffset (Ptr<BleLinkManager> triggerLm, Time newCi);
+
+      // Sets pending CI updates on all other master LMs on this node with
+      // staggered offsets (slots 1, 2, …).  CIG-managed and slave LMs skipped.
+      // No slave LMs are rescheduled — synchronisation happens via the Instant.
+      void CoordinateConnIntervalUpdate (Ptr<BleLinkManager> triggerLm,
+                                         Time newCi,
+                                         Time staggerStep);
 
       void TryAgain();
 

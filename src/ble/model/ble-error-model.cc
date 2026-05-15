@@ -43,18 +43,16 @@ BleErrorModel::BleErrorModel (void)
 
 }
 
-long double 
-BleErrorModel::GetBER (double snr) const
+long double
+BleErrorModel::GetBER (double snr, int phyMode) const
 {
-  long double z = sqrtl((long double)snr);
-	if (snr > 0)
-	{
-  	return erfcl(z)/2;
-	}
-	else
-	{
-		return 0;
-	}
+  if (snr <= 0) return 0.5L;
+  // GFSK BER approximation (BT=0.5, h=0.5).
+  // Coded PHY modes get FEC coding gain: S=8 → 4×, S=2 → 2×.
+  double scale = 0.68;
+  if (phyMode == 2) scale = 2.72;  // PHY_CODED_S8
+  if (phyMode == 3) scale = 1.36;  // PHY_CODED_S2
+  return 0.5L * erfcl (sqrtl (scale * (long double)snr));
 }
 
 } // namespace ns3

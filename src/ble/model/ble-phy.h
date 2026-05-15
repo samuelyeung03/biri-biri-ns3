@@ -75,7 +75,16 @@ public:
     TX,
     TX_BUSY,
     RX,
-    RX_BUSY 
+    RX_BUSY
+  };
+
+  // BLE PHY modes (BLE 5.x Vol 6, Part B §2.1)
+  enum PhyMode
+  {
+    PHY_1M,        // 1 Mbps GFSK — default
+    PHY_2M,        // 2 Mbps GFSK
+    PHY_CODED_S8,  // 125 kbps GFSK+FEC (S=8, long range)
+    PHY_CODED_S2   // 500 kbps GFSK+FEC (S=2)
   };
 
   static TypeId GetTypeId (void);
@@ -193,6 +202,10 @@ public:
   void SetPower (double power);
   void SetBandwidth (uint32_t bandwidth);
 
+  void SetPhyMode (PhyMode mode);
+  PhyMode GetPhyMode () const;
+  double GetBitrate () const;
+
 
   BlePhy::State GetState ();
   void ChangeState (BlePhy::State state);
@@ -217,7 +230,7 @@ private:
  double m_k; //boltzman
  double m_temperature; //noise temperature
  double m_bandWidth; //bandwith
- double m_bitrate; //bitrate
+ PhyMode m_phyMode; // active PHY (determines bitrate and BER scaling)
  double m_power; //power of transmission
  uint8_t m_channelIndex; //channel to transmit on
  double m_bitErrors[40]; //biterrors collected 

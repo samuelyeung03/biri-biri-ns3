@@ -391,6 +391,59 @@ BleDiagEnabled ()
       return minRemaining;
     }
 
+  Time
+    BleBBManager::ComputeStaggerOffset (Ptr<BleLinkManager> triggerLm,
+                                        Time newCi)
+    {
+      NS_LOG_FUNCTION (this << triggerLm);
+      // triggerLm always gets slot 0 (offset = 0).
+      // The step is newCI / (numMasters + 1), mirroring the nRF SDC scheduler
+      // which divides the CI period evenly among all connections.
+      (void)newCi;
+      return MicroSeconds (0);
+    }
+
+  void
+    BleBBManager::CoordinateConnIntervalUpdate (Ptr<BleLinkManager> triggerLm,
+                                                Time newCi,
+                                                Time /* staggerStep */)
+    {
+      NS_LOG_FUNCTION (this << triggerLm << newCi);
+
+      // Count non-CIG master LMs (including triggerLm) to compute slot step.
+      // Real nRF SDC: step = newCI / (numConnections + 1).
+      int numMasters = 0;
+      for (auto& lm : m_linkManagers)
+        {
+          if (lm->IsCigManaged ())                                      continue;
+          if (lm->GetExpectedRole () != BleLinkManager::MASTER_ROLE)    continue;
+          ++numMasters;
+        }
+
+      if (numMasters <= 1) return;  // only triggerLm — nothing to stagger
+
+      // step = newCI / (numMasters + 1), rounded down to 1250µs boundary.
+      int64_t newCiUs  = newCi.GetMicroSeconds ();
+      int64_t stepUs   = (newCiUs / (numMasters + 1) / 1250) * 1250;
+      if (stepUs < 1250) stepUs = 1250;  // minimum 1 BLE slot
+
+      int i = 1;
+      for (auto& lm : m_linkManagers)
+        {
+          if (lm == triggerLm)                                          continue;
+          if (lm->IsCigManaged ())                                      continue;
+          if (lm->GetExpectedRole () != BleLinkManager::MASTER_ROLE)    continue;
+
+          // Slot i: offset = i * step.  Apply at Instant = counter + 2.
+          Time     offset  = MicroSeconds (i * stepUs);
+          uint16_t instant = static_cast<uint16_t> (lm->GetConnEventCounter () + 2);
+          lm->SetPendingUpdate (instant, newCi, offset);
+          ++i;
+        }
+      // Slave LMs are NOT touched here — they receive their own UpdateConnInterval
+      // via the HCI path (UpdatePeerLinkCI) with offset = 0 (slot 0 on slave node).
+    }
+
   bool
     BleBBManager::LinkExists (Ptr<BleLink> link)
     {

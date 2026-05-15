@@ -49,6 +49,14 @@ BleHciController::AllocHandle ()
   return h;
 }
 
+uint16_t
+BleHciController::GetHandleForAddress (const Mac16Address& peer) const
+{
+  std::ostringstream ss; ss << peer;
+  auto it = m_addrToHandle.find (ss.str ());
+  return (it != m_addrToHandle.end ()) ? it->second : 0xFFFFu;
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────
 
 static std::string AddrStr (Mac16Address a)

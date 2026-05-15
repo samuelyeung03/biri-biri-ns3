@@ -25,32 +25,31 @@
 
 namespace ns3 {
 
+// Forward declaration — PhyMode is defined in ble-phy.h but we avoid a
+// circular include by forward-declaring the enum here.
+class BlePhy;
+
 /**
- * \ingroup BLE 
+ * \ingroup BLE
  *
- * Model the error rate for IEEE 802.15.4 2.4 GHz AWGN channel for OQPSK
- * the model description can be found in IEEE Std 802.15.4-2006, section
- * E.4.1.7
+ * GFSK BER model for BLE (BT=0.5, h=0.5).
+ * Supports all four BLE PHY modes including LE Coded with FEC gain.
  */
 class BleErrorModel : public Object
 {
 public:
-  /**
-   * Get the type ID.
-   *
-   * \return the object TypeId
-   */
   static TypeId GetTypeId (void);
 
   BleErrorModel (void);
 
   /**
-   * Return BER for given SNR.
+   * Return BER for given SNR and PHY mode.
    *
+   * \param snr  SNR as a power ratio (not dB)
+   * \param mode BLE PHY mode (affects FEC coding gain for Coded PHY)
    * \return bit error rate
-   * \param snr SNR expressed as a power ratio (i.e. not in dB)
    */
-  long double GetBER (double snr) const;
+  long double GetBER (double snr, int phyMode = 0) const;
 
 private:
 

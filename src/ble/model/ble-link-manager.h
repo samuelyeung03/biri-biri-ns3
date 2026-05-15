@@ -143,6 +143,11 @@ namespace ns3 {
       void SetConnEventCounter (uint16_t connEventCounter);
       void SetTransmitWindowOffset (Time transmitWindowOffset);
       void SetTransmitWindowSize (Time transmitWindowSize);
+
+      // Pending CI update: applied atomically when m_connEventCounter reaches
+      // m_pendingInstant, mirroring the BLE LL_CONNECTION_UPDATE_IND Instant field.
+      void SetPendingUpdate (uint16_t instant, Time ci, Time offset);
+      bool HasPendingUpdate () const { return m_pendingInstant != 0; }
       Time GetConnInterval (void);
       uint16_t GetConnSlaveLatency (void);
       Time GetConnSupervisionTimeout (void);
@@ -286,6 +291,11 @@ namespace ns3 {
       uint16_t m_connEventCounter;
       Time m_transmitWindowOffset;
       Time m_transmitWindowSize;
+
+      // Pending CI update (BLE Instant mechanism).
+      uint16_t m_pendingInstant        = 0;
+      Time     m_pendingConnInterval;
+      Time     m_pendingTxWindowOffset;
 
       // Packet buffer
       Ptr<DropTailQueue<QueueItem>> m_queue;

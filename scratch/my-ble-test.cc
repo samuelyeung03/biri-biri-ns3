@@ -232,6 +232,11 @@ static double g_relayWaypointMs = 1000.0; // choose a new waypoint every 1 secon
 static bool g_noLoss = false;            // --noLoss: disable PHY bit-error model
 static bool g_traceFlood = false;        // --traceFlood: per-packet flood routing traces
 
+// Hook set by FloodTest.h after BleNode is available.
+// Called at the source node when AODV route discovery completes.
+static std::function<void(uint32_t, uint32_t, const std::vector<uint32_t>&)>
+    g_onRouteFound;
+
 // ============================================================
 //  APPLICATION-LAYER ROUTING  (above BLE)
 // ============================================================
@@ -266,13 +271,16 @@ IsTraceNode(uint32_t nodeId)
 
 // First byte of every non-Flood packet — tells the receiver how to parse it.
 enum AppPktType : uint8_t {
-    PKT_AODV_RREQ = 0x01,
-    PKT_AODV_RREP = 0x02,
-    PKT_AODV_RERR = 0x03,
-    PKT_AODV_DATA = 0x04,
-    PKT_DSR_RREQ  = 0x05,
-    PKT_DSR_RREP  = 0x06,
-    PKT_DSR_DATA  = 0x07,
+    PKT_AODV_RREQ      = 0x01,
+    PKT_AODV_RREP      = 0x02,
+    PKT_AODV_RERR      = 0x03,
+    PKT_AODV_DATA      = 0x04,
+    PKT_DSR_RREQ       = 0x05,
+    PKT_DSR_RREP       = 0x06,
+    PKT_DSR_DATA       = 0x07,
+    // Highway setup: travels the AODV path; each relay reduces CI on its
+    // incoming link, creating a low-latency lane for the src→dst flow.
+    PKT_AODV_CI_REDUCE = 0x08,
 };
 
 // ---- AODV Route Request  (26 bytes) ----------------------------------------
@@ -478,6 +486,55 @@ class AodvDataHeader : public Header
     uint32_t m_nextHop  = UINT32_MAX;
     uint8_t  m_hops     = 0;
     uint32_t m_lastTxUs = 0;
+};
+
+// ---- AODV CI-Reduce (highway setup)  (17 bytes) ----------------------------
+// type(1) src(4) dst(4) nextHop(4) prevHop(4)
+// Travels the src→dst unicast path.  Each relay reduces CI on its incoming
+// link (prevHop→self) and forwards to nextHop.
+class AodvCiReduceHeader : public Header
+{
+  public:
+    AodvCiReduceHeader() {}
+    AodvCiReduceHeader(uint32_t src, uint32_t dst, uint32_t nextHop, uint32_t prevHop)
+        : m_src(src), m_dst(dst), m_nextHop(nextHop), m_prevHop(prevHop) {}
+    static TypeId GetTypeId() {
+        static TypeId tid = TypeId("AodvCiReduceHeader")
+            .SetParent<Header>().AddConstructor<AodvCiReduceHeader>();
+        return tid;
+    }
+    TypeId GetInstanceTypeId() const override { return GetTypeId(); }
+    uint32_t GetSerializedSize() const override { return 17; }
+    void Serialize(Buffer::Iterator i) const override {
+        i.WriteU8(PKT_AODV_CI_REDUCE);
+        i.WriteHtonU32(m_src);
+        i.WriteHtonU32(m_dst);
+        i.WriteHtonU32(m_nextHop);
+        i.WriteHtonU32(m_prevHop);
+    }
+    uint32_t Deserialize(Buffer::Iterator i) override {
+        i.ReadU8();
+        m_src     = i.ReadNtohU32();
+        m_dst     = i.ReadNtohU32();
+        m_nextHop = i.ReadNtohU32();
+        m_prevHop = i.ReadNtohU32();
+        return 17;
+    }
+    void Print(std::ostream& os) const override {
+        os << "CI-REDUCE src=" << m_src << " dst=" << m_dst
+           << " via=" << m_nextHop << " from=" << m_prevHop;
+    }
+    uint32_t GetSrc()     const { return m_src; }
+    uint32_t GetDst()     const { return m_dst; }
+    uint32_t GetNextHop() const { return m_nextHop; }
+    uint32_t GetPrevHop() const { return m_prevHop; }
+    void SetNextHop(uint32_t nh) { m_nextHop = nh; }
+    void SetPrevHop(uint32_t ph) { m_prevHop = ph; }
+  private:
+    uint32_t m_src     = 0;
+    uint32_t m_dst     = 0;
+    uint32_t m_nextHop = UINT32_MAX;
+    uint32_t m_prevHop = UINT32_MAX;
 };
 
 // ============================================================
@@ -817,7 +874,11 @@ static double g_linkRange = 50.0;
 // (7.5 ms–4 s).  With ≤5 peers per node, each connection gets a dedicated
 // 5 ms slot (slotStep = floor(30 000 µs / 5 / 1250) × 1250 = 5000 µs),
 // leaving a ≥2 ms guard gap — above the BLE spec 1.25 ms minimum.
-static uint32_t g_nbConnInterval = 24;
+static uint32_t g_nbConnInterval = 80;
+static uint32_t g_postRouteCiUnits = 0;  // 0 = disabled; >0 = highway CI (1.25ms units)
+// Hook set by FloodTest.h: called when a CI-reduce packet arrives at a relay.
+static std::function<void(uint32_t nodeId, uint32_t prevHop, uint32_t newCiUnits)>
+    g_onCiReduce;
 // Per-node set of already-assigned TX-window offset slots.
 // Used by TryCreateDynamicLinks to avoid assigning the same slot to two
 // connections on the same node (which would cause a permanent skip cascade).
@@ -1389,14 +1450,11 @@ TryCreateDynamicLinks()
 
         Ptr<BleBBManager> bbmJ = GetBleDevice(j)->GetBBManager();
 
-        // Fix A-2: choose first slot free at BOTH node i and node j.
-        // Without per-node tracking the global counter creates permanent
-        // skip cascades when a slave and master connection share the same
-        // absolute firing time (e.g. N1->N5 slave and N5->N17 master both
-        // assigned slot 9, so N5's radio is contended on every interval).
+        // Choose first slot free at BOTH node i and node j.
         uint32_t slottedOffset = maxOffsetSlots; // sentinel = none found
-        for (uint32_t s = 0; s < maxOffsetSlots; ++s)
+        for (uint32_t k = 0; k < maxOffsetSlots; ++k)
         {
+            uint32_t s = k % maxOffsetSlots;
             if (g_nodeUsedSlots[i].count(s) == 0 && g_nodeUsedSlots[j].count(s) == 0)
             {
                 slottedOffset = s;
@@ -1777,6 +1835,52 @@ static void AodvRreqRetry(uint32_t nodeId, uint32_t dstNode);
 // Forward declarations for rate-limited pending-flush
 static void AodvScheduledFlushNext(uint32_t nodeId, uint32_t dstNode);
 static void AomdvScheduledFlushNext(uint32_t nodeId, uint32_t dstNode);
+
+
+// ── Highway setup: send CI-reduce packet along the discovered path ────────────
+static void
+SendAodvCiReduce(uint32_t src, uint32_t dst)
+{
+    if (g_postRouteCiUnits == 0) return;
+    auto it = g_aodvTable[src].find(dst);
+    if (it == g_aodvTable[src].end() || !it->second.valid) return;
+    uint32_t nextHop = it->second.nextHop;
+    if (!IsConnectedPeer(src, nextHop)) return;
+
+    AodvCiReduceHeader hdr(src, dst, nextHop, src);
+    Ptr<Packet> pkt = Create<Packet>();
+    pkt->AddHeader(hdr);
+    SendRoutedDataHop(src, nextHop, pkt);
+}
+
+// Each relay on the path reduces CI on its incoming link and forwards.
+static void
+HandleAodvCiReduce(uint32_t nodeId, Ptr<Packet> pkt)
+{
+    AodvCiReduceHeader hdr;
+    if (pkt->GetSize() < hdr.GetSerializedSize()) return;
+    pkt->RemoveHeader(hdr);
+
+    uint32_t prevHop = hdr.GetPrevHop();
+    uint32_t dst     = hdr.GetDst();
+
+    // Reduce CI on the link we just received this packet from.
+    if (prevHop != UINT32_MAX && g_postRouteCiUnits > 0 && g_onCiReduce)
+        g_onCiReduce(nodeId, prevHop, g_postRouteCiUnits);
+
+    if (nodeId == dst) return;  // reached destination — done
+
+    // Forward to next hop.
+    auto it = g_aodvTable[nodeId].find(dst);
+    if (it == g_aodvTable[nodeId].end() || !it->second.valid) return;
+    uint32_t nextHop = it->second.nextHop;
+    if (!IsConnectedPeer(nodeId, nextHop)) return;
+
+    hdr.SetNextHop(nextHop);
+    hdr.SetPrevHop(nodeId);
+    pkt->AddHeader(hdr);
+    SendRoutedDataHop(nodeId, nextHop, pkt);
+}
 
 static void
 AodvSendRreq(uint32_t nodeId, uint32_t dstNode)
@@ -2256,8 +2360,36 @@ HandleAodvRrep(uint32_t nodeId, Ptr<Packet> pkt)
         {
             // --biri-biri: upgrade path links to CIS before flushing pending data.
             if (g_biriBiri) UpgradePathToCis(nodeId, hdr.GetDst());
-            if (g_routingMode == RoutingMode::AOMDV) AomdvFlushPending(nodeId, hdr.GetDst());
-            else                                      AodvFlushPending(nodeId, hdr.GetDst());
+
+            // Send highway-setup packet first.  Delay data flush by
+            // (hopCount + 1) * CI so the highway packet reaches every relay
+            // before data arrives, ensuring CI is already reduced at each hop.
+            SendAodvCiReduce(nodeId, hdr.GetDst());
+
+            if (g_postRouteCiUnits > 0)
+            {
+                uint32_t hops = fwd.hopCount > 0 ? fwd.hopCount : 7;
+                double   delayS = (hops + 1) * g_nbConnInterval * 1.25e-3;
+                uint32_t dst2 = hdr.GetDst();
+                if (g_routingMode == RoutingMode::AOMDV)
+                    Simulator::Schedule(Seconds(delayS),
+                        [nodeId, dst2]() { AomdvFlushPending(nodeId, dst2); });
+                else
+                    Simulator::Schedule(Seconds(delayS),
+                        [nodeId, dst2]() { AodvFlushPending(nodeId, dst2); });
+            }
+            else
+            {
+                if (g_routingMode == RoutingMode::AOMDV) AomdvFlushPending(nodeId, hdr.GetDst());
+                else                                      AodvFlushPending(nodeId, hdr.GetDst());
+            }
+
+            // Notify application layer so onRouteFound can update the CI.
+            if (g_onRouteFound)
+            {
+                auto path = BuildPath(nodeId, hdr.GetDst());
+                g_onRouteFound(nodeId, hdr.GetDst(), path);
+            }
         }
         return;
     }

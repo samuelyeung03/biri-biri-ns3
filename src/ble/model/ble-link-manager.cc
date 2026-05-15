@@ -750,10 +750,20 @@ namespace ns3 {
      {
        NS_LOG_FUNCTION (this);
        // CIG-managed LMs are driven exclusively by BleBBManager::CigFire.
-       // Suppressing self-rescheduling here prevents ghost timers that would
-       // fire StartTransmitWindow outside of ISO_Interval cadence, accumulate
-       // supervision misses and cause spurious link drops.
        if (m_cigManaged) return;
+
+       // Apply a pending CI + offset update when the Instant is reached.
+       // Both master and slave reach the same connEventCounter at the same
+       // simulation time, so they apply atomically — no cross-node rescheduling.
+       if (m_pendingInstant != 0 &&
+           static_cast<int32_t> (m_connEventCounter - m_pendingInstant) >= 0)
+         {
+           m_connInterval         = m_pendingConnInterval;
+           m_transmitWindowOffset = m_pendingTxWindowOffset;
+           m_pendingInstant       = 0;
+           m_firstTransmitWindowDone = false; // use offset-based timing for next CE
+         }
+
        m_nextWindow = Simulator::Schedule(
            GetNextTransmitWindowTime(),
            &BleLinkManager::StartTransmitWindow,
@@ -785,12 +795,34 @@ namespace ns3 {
      BleLinkManager::UpdateConnInterval (Time newInterval)
      {
        NS_LOG_FUNCTION (this << newInterval);
-       SetConnInterval (newInterval);
-       // Cancel the pending CE and reschedule with the new interval so it
-       // takes effect immediately (mirrors LL_CONNECTION_UPDATE_IND behaviour,
-       // Vol 6 Part B §5.1.7).
-       m_nextWindow.Cancel ();
-       PrepareNextTransmitWindow ();
+
+       // Compute the staggered TX-window offset for this LM (slot 0 = offset 0).
+       Time offset = MicroSeconds (0);
+       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_cigManaged)
+         offset = m_bbManager->ComputeStaggerOffset (this, newInterval);
+
+       // Store as a pending update at Instant = currentCounter + 2.
+       // Both master and slave will apply at the same connEventCounter, mirroring
+       // LL_CONNECTION_UPDATE_IND behaviour (Vol 6 Part B §5.1.7).
+       uint16_t instant = static_cast<uint16_t> (m_connEventCounter + 2);
+       SetPendingUpdate (instant, newInterval, offset);
+
+       // Trigger the coordinator to set pending updates on all other master LMs
+       // on this node with staggered offsets (slots 1, 2, …).
+       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_cigManaged)
+         {
+           Time step = std::max (GetTransmitWindowSize (), MicroSeconds (3000));
+           m_bbManager->CoordinateConnIntervalUpdate (this, newInterval, step);
+         }
+     }
+
+   void
+     BleLinkManager::SetPendingUpdate (uint16_t instant, Time ci, Time offset)
+     {
+       NS_LOG_FUNCTION (this << instant << ci << offset);
+       m_pendingInstant        = instant;
+       m_pendingConnInterval   = ci;
+       m_pendingTxWindowOffset = offset;
      }
 
    void
@@ -1093,6 +1125,7 @@ namespace ns3 {
              << this->GetBBManager());
 
          SetLastTransmitWindowTime(Simulator::Now());
+         m_connEventCounter++;   // advance counter every CE, enabling Instant tracking
          m_endOfCurrentWindow = Simulator::Schedule (
              GetTransmitWindowSize(),
              &BleLinkManager::EndTransmitWindow,
