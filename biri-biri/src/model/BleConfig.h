@@ -1,0 +1,41 @@
+#pragma once
+#include <cstdint>
+
+// BLE radio/link parameters — mirrors Zephyr CONFIG_BT_* knobs from prj.conf.
+// These are hardware-level settings that would be flashed to a real device.
+struct BleConfig
+{
+    // Connection interval in 1.25ms units (CONFIG_BT_PERIPHERAL_PREF_MIN/MAX_INT)
+    uint32_t connIntervalUnits     = 80;    // 80 × 1.25ms = 100ms
+
+    // Max simultaneous connections (CONFIG_BT_MAX_CONN)
+    uint32_t maxConn               = 5;
+
+    // ATT MTU in bytes (CONFIG_BT_L2CAP_TX_MTU + headers)
+    uint32_t mtu                   = 543;   // 517 ATT + 26 routing header
+
+    // Max connection event length in ms
+    // (CONFIG_BT_CTLR_SDC_MAX_CONN_EVENT_LEN_DEFAULT / 1000)
+    double   txWindowMs            = 3.0;
+
+    // Link supervision timeout in seconds
+    double   supervisionTimeoutSec = 3600.0;
+
+    // PHY rate: 1=1M, 2=2M (CONFIG_BT_USER_PHY_UPDATE)
+    uint32_t phyMode               = 2;
+
+    // Disable PHY bit-error model for clean stats
+    bool     noLoss                = true;
+
+    // Keepalive broadcast interval in seconds (mirrors bitchat ANNOUNCE every 30s)
+    double   keepaliveIntervalSec  = 5.0;
+
+    // If non-zero, update the CI on path hops to this value (1.25ms units)
+    // after AODV route discovery completes. 0 = disabled.
+    uint32_t postRouteCiUnits      = 0;
+
+    // CI for non-path links after post-route reduction (1.25ms units).
+    // Should be coprime with postRouteCiUnits to avoid phase-lock collisions.
+    // 0 = auto: NearestCoprimePrime(80, postRouteCiUnits) ≈ 100ms.
+    uint32_t bgCiUnits             = 0;
+};
