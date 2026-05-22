@@ -1,0 +1,378 @@
+{
+  "Baseline CI=30ms|ping": [
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 104.7,
+      "hop_delay_ms": 25.0,
+      "hops": 4.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 74.7,
+      "hop_delay_ms": 19.7,
+      "hops": 3.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 73.3,
+      "hop_delay_ms": 5.0,
+      "hops": 3.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 101.9,
+      "hop_delay_ms": 19.7,
+      "hops": 5.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 156.9,
+      "hop_delay_ms": 20.0,
+      "hops": 6.0,
+      "simTime": 10,
+      "packetSize": 200
+    }
+  ],
+  "Baseline CI=30ms|saturating": [
+    {
+      "sent": 700,
+      "delivered": 0,
+      "owd_ms": 0.0,
+      "hop_delay_ms": 0.0,
+      "hops": 0.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 700,
+      "delivered": 248,
+      "owd_ms": 2503.9,
+      "hop_delay_ms": 19.7,
+      "hops": 3.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 700,
+      "delivered": 0,
+      "owd_ms": 0.0,
+      "hop_delay_ms": 0.0,
+      "hops": 0.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 700,
+      "delivered": 247,
+      "owd_ms": 2511.4,
+      "hop_delay_ms": 19.7,
+      "hops": 5.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 700,
+      "delivered": 0,
+      "owd_ms": 0.0,
+      "hop_delay_ms": 0.0,
+      "hops": 0.0,
+      "simTime": 10,
+      "packetSize": 200
+    }
+  ],
+  "CIS CI=30ms|ping": [
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 75.7,
+      "hop_delay_ms": 6.0,
+      "hops": 4.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 48.0,
+      "hop_delay_ms": 10.1,
+      "hops": 3.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 74.1,
+      "hop_delay_ms": 10.6,
+      "hops": 3.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 121.7,
+      "hop_delay_ms": 18.1,
+      "hops": 5.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 7,
+      "delivered": 7,
+      "owd_ms": 115.6,
+      "hop_delay_ms": 6.0,
+      "hops": 6.0,
+      "simTime": 10,
+      "packetSize": 200
+    }
+  ],
+  "CIS CI=30ms|saturating": [
+    {
+      "sent": 700,
+      "delivered": 232,
+      "owd_ms": 2324.6,
+      "hop_delay_ms": 4.9,
+      "hops": 4.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 700,
+      "delivered": 530,
+      "owd_ms": 930.0,
+      "hop_delay_ms": 30.1,
+      "hops": 3.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 700,
+      "delivered": 214,
+      "owd_ms": 2201.7,
+      "hop_delay_ms": 11.0,
+      "hops": 3.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 700,
+      "delivered": 193,
+      "owd_ms": 2534.4,
+      "hop_delay_ms": 18.3,
+      "hops": 5.0,
+      "simTime": 10,
+      "packetSize": 200
+    },
+    {
+      "sent": 700,
+      "delivered": 196,
+      "owd_ms": 2546.9,
+      "hop_delay_ms": 6.8,
+      "hops": 6.0,
+      "simTime": 10,
+      "packetSize": 200
+    }
+  ],
+  "Baseline CI=250ms|ping": [
+    {
+      "sent": 27,
+      "delivered": 27,
+      "owd_ms": 753.3,
+      "hop_delay_ms": 200.0,
+      "hops": 4.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 27,
+      "delivered": 27,
+      "owd_ms": 1103.3,
+      "hop_delay_ms": 50.0,
+      "hops": 7.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 27,
+      "delivered": 27,
+      "owd_ms": 703.3,
+      "hop_delay_ms": 50.0,
+      "hops": 3.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 27,
+      "delivered": 26,
+      "owd_ms": 1053.3,
+      "hop_delay_ms": 299.7,
+      "hops": 5.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 27,
+      "delivered": 22,
+      "owd_ms": 3860.1,
+      "hop_delay_ms": 150.0,
+      "hops": 6.0,
+      "simTime": 30,
+      "packetSize": 200
+    }
+  ],
+  "Baseline CI=250ms|saturating": [
+    {
+      "sent": 2700,
+      "delivered": 0,
+      "owd_ms": 0.0,
+      "hop_delay_ms": 0.0,
+      "hops": 0.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 2700,
+      "delivered": 106,
+      "owd_ms": 13702.8,
+      "hop_delay_ms": 50.0,
+      "hops": 7.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 2700,
+      "delivered": 0,
+      "owd_ms": 0.0,
+      "hop_delay_ms": 0.0,
+      "hops": 0.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 2700,
+      "delivered": 0,
+      "owd_ms": 0.0,
+      "hop_delay_ms": 0.0,
+      "hops": 0.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 2700,
+      "delivered": 49,
+      "owd_ms": 6676.6,
+      "hop_delay_ms": 150.0,
+      "hops": 6.0,
+      "simTime": 30,
+      "packetSize": 200
+    }
+  ],
+  "CIS CI=250ms|ping": [
+    {
+      "sent": 27,
+      "delivered": 27,
+      "owd_ms": 498.2,
+      "hop_delay_ms": 6.0,
+      "hops": 4.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 27,
+      "delivered": 27,
+      "owd_ms": 616.2,
+      "hop_delay_ms": 6.0,
+      "hops": 7.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 27,
+      "delivered": 27,
+      "owd_ms": 451.5,
+      "hop_delay_ms": 6.0,
+      "hops": 3.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 27,
+      "delivered": 26,
+      "owd_ms": 604.2,
+      "hop_delay_ms": 100.6,
+      "hops": 5.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 27,
+      "delivered": 21,
+      "owd_ms": 3743.6,
+      "hop_delay_ms": 6.0,
+      "hops": 6.0,
+      "simTime": 30,
+      "packetSize": 200
+    }
+  ],
+  "CIS CI=250ms|saturating": [
+    {
+      "sent": 2700,
+      "delivered": 108,
+      "owd_ms": 13565.6,
+      "hop_delay_ms": 6.0,
+      "hops": 4.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 2700,
+      "delivered": 106,
+      "owd_ms": 13394.5,
+      "hop_delay_ms": 15.5,
+      "hops": 7.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 2700,
+      "delivered": 168,
+      "owd_ms": 10643.3,
+      "hop_delay_ms": 102.0,
+      "hops": 3.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 2700,
+      "delivered": 102,
+      "owd_ms": 13641.3,
+      "hop_delay_ms": 100.6,
+      "hops": 5.0,
+      "simTime": 30,
+      "packetSize": 200
+    },
+    {
+      "sent": 2700,
+      "delivered": 49,
+      "owd_ms": 6538.6,
+      "hop_delay_ms": 6.0,
+      "hops": 6.0,
+      "simTime": 30,
+      "packetSize": 200
+    }
+  ]
+}
