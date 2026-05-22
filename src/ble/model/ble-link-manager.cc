@@ -21,6 +21,7 @@
 
 #include "ble-link-manager.h"
 #include "ns3/log.h"
+#include <algorithm>
 #include <ns3/ble-bb-manager.h>
 #include <ns3/ble-net-device.h>
 #include <ns3/ble-link-controller.h>
@@ -1064,7 +1065,7 @@ namespace ns3 {
          if (m_endOfCurrentWindow.IsPending())
            m_endOfCurrentWindow.Cancel();
          Time slotTime;
-         if (m_superframeManaged)
+         if (m_superframeManaged || m_cigManaged)
          {
            // Extend by one PDU round-trip, but cap total CE at txWindow.
            Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
@@ -1084,6 +1085,8 @@ namespace ns3 {
                numLinks++;
            if (numLinks < 2) numLinks = 2;
            slotTime = GetConnInterval() / numLinks;
+           if (this->GetBBManager()->HasCig())
+             slotTime = std::min(slotTime, GetTransmitWindowSize());
          }
          m_endOfCurrentWindow = Simulator::Schedule(
              slotTime,
@@ -1136,9 +1139,9 @@ namespace ns3 {
          SetLastTransmitWindowTime(Simulator::Now());
          m_connEventCounter++;   // advance counter every CE, enabling Instant tracking
          // Slot timeout = CI / numLinks on this node (fair share).
-         // For superframe-managed LMs, use txWindow as the CE bound.
+         // For superframe-managed or CIG-managed LMs, use txWindow as the CE bound.
          Time slotTime;
-         if (m_superframeManaged)
+         if (m_superframeManaged || m_cigManaged)
          {
            slotTime = GetTransmitWindowSize ();
          }
@@ -1150,6 +1153,9 @@ namespace ns3 {
                numLinks++;
            if (numLinks < 2) numLinks = 2;
            slotTime = GetConnInterval() / numLinks;
+           // Cap non-CIG CE duration so background links don't block CIG fires.
+           if (this->GetBBManager()->HasCig())
+             slotTime = std::min(slotTime, GetTransmitWindowSize());
          }
          m_endOfCurrentWindow = Simulator::Schedule (
              slotTime,
@@ -1314,6 +1320,15 @@ namespace ns3 {
          this->GetBBManager()->SetActiveLinkManager(0);
        }
 
+     }
+
+   void
+     BleLinkManager::ForceEndTransmitWindow ()
+     {
+       if (m_endOfCurrentWindow.IsPending ())
+         m_endOfCurrentWindow.Cancel ();
+       this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
+       this->GetBBManager()->SetActiveLinkManager(0);
      }
 
    bool

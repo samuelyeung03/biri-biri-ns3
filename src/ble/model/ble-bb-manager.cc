@@ -717,6 +717,17 @@ BleDiagEnabled ()
       auto& e = m_cigEntries[idx];
       e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
 
+      // Preempt non-CIG CEs on master side (CIS has priority over ACL).
+      Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
+      if (masterActive != nullptr && !masterActive->IsCigManaged ()) {
+        masterActive->ForceEndTransmitWindow ();
+      }
+      // Preempt non-CIG CEs on slave side.
+      Ptr<BleLinkManager> slaveActive = e.slaveLm->GetBBManager()->GetActiveLinkManager ();
+      if (slaveActive != nullptr && !slaveActive->IsCigManaged ()) {
+        slaveActive->ForceEndTransmitWindow ();
+      }
+
       bool masterBusy = (GetActiveLinkManager () != nullptr);
       bool slaveBusy  = (e.slaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
 
@@ -737,6 +748,16 @@ BleDiagEnabled ()
       if (!m_cigActive || idx >= m_cigEntries.size ()) return;
 
       auto& e = m_cigEntries[idx];
+
+      Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
+      if (masterActive != nullptr && !masterActive->IsCigManaged ()) {
+        masterActive->ForceEndTransmitWindow ();
+      }
+      Ptr<BleLinkManager> slaveActive = e.slaveLm->GetBBManager()->GetActiveLinkManager ();
+      if (slaveActive != nullptr && !slaveActive->IsCigManaged ()) {
+        slaveActive->ForceEndTransmitWindow ();
+      }
+
       bool masterBusy = (GetActiveLinkManager () != nullptr);
       bool slaveBusy  = (e.slaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
 

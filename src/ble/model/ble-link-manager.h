@@ -210,6 +210,7 @@ namespace ns3 {
 
       void StartTransmitWindow (void);
       void EndTransmitWindow (void);
+      void ForceEndTransmitWindow (void);
       void PrepareNextTransmitWindow (void);
 
       void HandleTXDone (void);
