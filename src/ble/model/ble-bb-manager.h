@@ -37,6 +37,7 @@
 #include <ns3/packet.h>
 #include <ns3/simulator.h>
 #include <unordered_map>
+#include <vector>
 
 #include <ns3/constants.h>
 
@@ -128,6 +129,12 @@ namespace ns3 {
                                          Time newCi,
                                          Time staggerStep);
 
+      // Reduce CI on a SINGLE link without touching other links' CIs.
+      // Finds a free TX-window offset within newCi that avoids overlap with
+      // other links' CEs on this node.  Models real BLE controller behaviour
+      // where each connection can have an independent CI.
+      void UpdateSingleLinkCI (Ptr<BleLinkManager> targetLm, Time newCi);
+
       void TryAgain();
 
       // ── HCI upcall callbacks ──────────────────────────────────────────
@@ -182,18 +189,82 @@ namespace ns3 {
       // Useful for diagnosing background-GATT phase collisions with CIS.
       uint32_t GetCigBusyMissCount () const { return m_cigBusyMissCount; }
 
+      // ---------------------------------------------------------------
+      // Superframe scheduler — time-partitions the radio into a
+      // maintenance window (non-path links, 1 CE each) followed by a
+      // data window (path links at fast CI with pipeline stagger).
+      // Mutually exclusive with CIG mode.
+      // ---------------------------------------------------------------
+
+      struct SfPathLink {
+        Ptr<BleLinkManager> masterLm;
+        Ptr<BleLinkManager> slaveLm;
+      };
+
+      void StartSuperframe (
+          const std::vector<SfPathLink>& pathLinks,
+          const std::vector<Ptr<BleLinkManager>>& maintLms,
+          uint32_t hopIndex,
+          Time sfPeriod,
+          Time maintDuration,
+          Time pathCi);
+
+      void StopSuperframe ();
+
+      bool HasSuperframe () const { return m_sfActive; }
+
+      uint32_t GetSfPathCeCount  () const { return m_sfPathCeCount; }
+      uint32_t GetSfPathSkipCount() const { return m_sfPathSkipCount; }
+      uint32_t GetSfMaintCeCount () const { return m_sfMaintCeCount; }
+
     private:
-      // CIG state
-      bool                m_cigActive    = false;
+      // CIG state — supports multiple link pairs per BBM (relay nodes)
+      struct CigEntry {
+        Ptr<BleLinkManager> masterLm;
+        Ptr<BleLinkManager> slaveLm;
+        Time                isoInterval;
+        EventId             timer;
+        EventId             retry;
+      };
+      bool                    m_cigActive    = false;
+      std::vector<CigEntry>   m_cigEntries;
+      uint32_t                m_cigBusyMissCount = 0;
+
+      // Legacy single-CIG members kept for API compat
       Ptr<BleLinkManager> m_cigMasterLm;
       Ptr<BleLinkManager> m_cigSlaveLm;
       Time                m_cigIsoInterval;
       EventId             m_cigTimer;
       EventId             m_cigRetry;
-      uint32_t            m_cigBusyMissCount = 0;
 
       void CigFire ();
       void CigRetry ();
+      void CigFireEntry (size_t idx);
+      void CigRetryEntry (size_t idx);
+
+      // ── Superframe state ──────────────────────────────────────────────
+      bool m_sfActive = false;
+      Time m_sfPeriod;
+      Time m_sfMaintDuration;
+      Time m_sfPathCi;
+      uint32_t m_sfHopIndex = 0;
+      EventId m_sfTimer;        // fires every superframe period
+      EventId m_sfDataTimer;    // fires at maint→data transition
+      EventId m_sfPathTimer;    // fires every pathCi within data window
+      uint32_t m_sfPathSubCount = 0;
+
+      std::vector<SfPathLink> m_sfPathPairs;
+      std::vector<Ptr<BleLinkManager>> m_sfMaintLms;
+
+      uint32_t m_sfPathCeCount   = 0;
+      uint32_t m_sfPathSkipCount = 0;
+      uint32_t m_sfMaintCeCount  = 0;
+
+      void SfStart ();
+      void SfMaintSlotFire (uint32_t idx);
+      void SfDataWindowStart ();
+      void SfPathSubEvent ();
+      void SfPathLmFire (uint32_t idx);
       Ptr<BleNetDevice> m_netDevice;
       std::list<Ptr<BleLinkManager>> m_linkManagers;
 

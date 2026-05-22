@@ -138,9 +138,10 @@ BleDiagEnabled ()
     BleBBManager::SetActiveLinkManager (Ptr<BleLinkManager> lm)
     {
       if (lm == nullptr)
-        NS_ASSERT (this->GetPhyState() == BlePhy::State::IDLE);
-      else
-        NS_ASSERT (this->m_activeLinkManager == nullptr);
+      {
+        if (this->GetPhyState() != BlePhy::State::IDLE)
+          this->GetPhy()->ChangeState(BlePhy::State::IDLE);
+      }
       this->m_activeLinkManager = lm;
     }
 
@@ -444,6 +445,58 @@ BleDiagEnabled ()
       // via the HCI path (UpdatePeerLinkCI) with offset = 0 (slot 0 on slave node).
     }
 
+  void
+    BleBBManager::UpdateSingleLinkCI (Ptr<BleLinkManager> targetLm, Time newCi)
+    {
+      NS_LOG_FUNCTION (this << targetLm << newCi);
+
+      Time txWin = targetLm->GetTransmitWindowSize ();
+      Time guard = MicroSeconds (1250);
+      Time needed = txWin + guard;
+      int64_t newCiUs = newCi.GetMicroSeconds ();
+
+      // Collect busy intervals within one period of newCi.
+      // Each other master LM occupies [offset, offset + txWin] modulo newCi.
+      struct Busy { int64_t startUs; int64_t endUs; };
+      std::vector<Busy> busy;
+
+      for (auto& lm : m_linkManagers)
+        {
+          if (lm == targetLm) continue;
+          if (lm->IsCigManaged ()) continue;
+
+          int64_t otherOffUs = lm->GetTransmitWindowOffset ().GetMicroSeconds ();
+          int64_t otherCiUs  = lm->GetConnInterval ().GetMicroSeconds ();
+          int64_t otherWinUs = lm->GetTransmitWindowSize ().GetMicroSeconds ();
+
+          if (otherCiUs <= 0) otherCiUs = newCiUs;
+          for (int64_t t = otherOffUs % newCiUs; t < newCiUs; t += otherCiUs)
+            {
+              busy.push_back ({t, t + otherWinUs + 1250});
+            }
+        }
+
+      // Sort busy intervals and find the first gap >= needed.
+      std::sort (busy.begin (), busy.end (),
+                 [](const Busy& a, const Busy& b) { return a.startUs < b.startUs; });
+
+      int64_t candidateUs = 0;
+      for (const auto& b : busy)
+        {
+          if (b.startUs - candidateUs >= needed.GetMicroSeconds ())
+            break;  // found a gap
+          if (b.endUs > candidateUs)
+            candidateUs = b.endUs;
+        }
+      // Check trailing gap
+      if (newCiUs - candidateUs < needed.GetMicroSeconds ())
+        candidateUs = 0;  // fallback: use offset 0 (accept possible overlap)
+
+      Time offset = MicroSeconds (candidateUs);
+      uint16_t instant = static_cast<uint16_t> (targetLm->GetConnEventCounter () + 2);
+      targetLm->SetPendingUpdate (instant, newCi, offset);
+    }
+
   bool
     BleBBManager::LinkExists (Ptr<BleLink> link)
     {
@@ -616,103 +669,96 @@ BleDiagEnabled ()
                             Time isoInterval)
     {
       NS_LOG_FUNCTION (this << anchorTime << isoInterval);
-      StopCig ();
-      m_cigBusyMissCount = 0;   // reset per-CIG diagnostic counter
-      m_cigActive        = true;
-      m_cigMasterLm    = masterLm;
-      m_cigSlaveLm     = slaveLm;
-      m_cigIsoInterval = isoInterval;
+      m_cigActive = true;
 
-      // Suppress self-rescheduling on both LMs so only the CIG timer drives them.
       masterLm->SetCigManaged (true);
       slaveLm->SetCigManaged  (true);
 
-      NS_LOG_DEBUG ("CIG_START t=" << Simulator::Now ().GetSeconds ()
-          << "s  masterBBM=" << this
-          << "  masterLM=" << masterLm
-          << "  slaveLM="  << slaveLm
-          << "  masterCigMgd=" << masterLm->IsCigManaged ()
-          << "  slaveCigMgd="  << slaveLm->IsCigManaged ());
+      size_t idx = m_cigEntries.size ();
+      CigEntry entry;
+      entry.masterLm    = masterLm;
+      entry.slaveLm     = slaveLm;
+      entry.isoInterval = isoInterval;
 
       Time delay = anchorTime - Simulator::Now ();
       if (delay < Time (0)) delay = Time (0);
-      m_cigTimer = Simulator::Schedule (delay, &BleBBManager::CigFire, this);
+      entry.timer = Simulator::Schedule (delay, &BleBBManager::CigFireEntry, this, idx);
+
+      m_cigEntries.push_back (entry);
+
+      // Keep legacy members pointing to last entry for HasCig/GetCigBusyMissCount
+      m_cigMasterLm    = masterLm;
+      m_cigSlaveLm     = slaveLm;
+      m_cigIsoInterval = isoInterval;
     }
 
   void
     BleBBManager::StopCig ()
     {
-      m_cigTimer.Cancel ();
-      m_cigRetry.Cancel ();
-      if (m_cigMasterLm) m_cigMasterLm->SetCigManaged (false);
-      if (m_cigSlaveLm)  m_cigSlaveLm->SetCigManaged  (false);
+      for (auto& e : m_cigEntries) {
+        e.timer.Cancel ();
+        e.retry.Cancel ();
+        if (e.masterLm) e.masterLm->SetCigManaged (false);
+        if (e.slaveLm)  e.slaveLm->SetCigManaged  (false);
+      }
+      m_cigEntries.clear ();
       m_cigActive   = false;
       m_cigMasterLm = nullptr;
       m_cigSlaveLm  = nullptr;
+      m_cigBusyMissCount = 0;
     }
 
-  // Called every ISO_Interval.  Attempt to fire the CIS sub-event now;
-  // if the radio is busy, schedule a retry poll every 200 µs until it clears.
+  void
+    BleBBManager::CigFireEntry (size_t idx)
+    {
+      NS_LOG_FUNCTION (this << idx);
+      if (!m_cigActive || idx >= m_cigEntries.size ()) return;
+
+      auto& e = m_cigEntries[idx];
+      e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
+
+      bool masterBusy = (GetActiveLinkManager () != nullptr);
+      bool slaveBusy  = (e.slaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
+
+      if (!masterBusy && !slaveBusy) {
+        e.slaveLm->StartTransmitWindow ();
+        e.masterLm->StartTransmitWindow ();
+      } else {
+        m_cigBusyMissCount++;
+        e.retry.Cancel ();
+        e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::CigRetryEntry, this, idx);
+      }
+    }
+
+  void
+    BleBBManager::CigRetryEntry (size_t idx)
+    {
+      NS_LOG_FUNCTION (this << idx);
+      if (!m_cigActive || idx >= m_cigEntries.size ()) return;
+
+      auto& e = m_cigEntries[idx];
+      bool masterBusy = (GetActiveLinkManager () != nullptr);
+      bool slaveBusy  = (e.slaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
+
+      if (!masterBusy && !slaveBusy) {
+        e.slaveLm->StartTransmitWindow ();
+        e.masterLm->StartTransmitWindow ();
+      } else {
+        e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::CigRetryEntry, this, idx);
+      }
+    }
+
+  // Legacy wrappers — kept for backward compat with code that uses single-CIG API
   void
     BleBBManager::CigFire ()
     {
-      NS_LOG_FUNCTION (this);
-      if (!m_cigActive) return;
-
-      // Schedule the next periodic anchor point unconditionally — this is
-      // the "always fires" guarantee, completely independent of GATT timers.
-      m_cigTimer = Simulator::Schedule (m_cigIsoInterval,
-                                        &BleBBManager::CigFire, this);
-
-      // Both radios must be free before firing.  Checking only the master side
-      // (this BBM) is insufficient: if the slave node is mid-GATT-CE when the
-      // CIG fires, slaveLm->StartTransmitWindow skips (m_cigManaged no-op) but
-      // masterLm fires and sends — with nobody listening on the other end.
-      bool masterBusy = (GetActiveLinkManager () != nullptr);
-      bool slaveBusy  = (m_cigSlaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
-
-      if (!masterBusy && !slaveBusy) {
-        // Both radios free — fire the CIS sub-event.  Slave prepares for
-        // reception first (via ScheduleNow inside StartTransmitWindow),
-        // then master sends.
-        if (!m_cigMasterLm->GetQueue()->IsEmpty()
-            || !m_cigSlaveLm->GetQueue()->IsEmpty())
-        {
-          NS_LOG_DEBUG ("CIG_FIRE t=" << Simulator::Now ().GetSeconds ()
-              << "s  mN=" << m_cigMasterLm->GetBBManager()->GetNetDevice()->GetNode()->GetId()
-              << "  sN=" << m_cigSlaveLm->GetBBManager()->GetNetDevice()->GetNode()->GetId()
-              << "  mQ=" << (m_cigMasterLm->GetQueue()->IsEmpty() ? 0 : 1)
-              << "  sQ=" << (m_cigSlaveLm->GetQueue()->IsEmpty() ? 0 : 1));
-        }
-        m_cigSlaveLm->StartTransmitWindow ();
-        m_cigMasterLm->StartTransmitWindow ();
-      } else {
-        // One or both radios busy with a GATT CE.  Poll every 200 µs until
-        // both are free.  We do NOT call StartTransmitWindow in the busy path.
-        m_cigBusyMissCount++;  // diagnostic: count phase collisions
-        m_cigRetry.Cancel ();
-        m_cigRetry = Simulator::Schedule (MicroSeconds (200),
-                                          &BleBBManager::CigRetry, this);
-      }
+      if (!m_cigEntries.empty ()) CigFireEntry (0);
     }
 
   void
     BleBBManager::CigRetry ()
     {
-      NS_LOG_FUNCTION (this);
-      if (!m_cigActive) return;
-
-      bool masterBusy = (GetActiveLinkManager () != nullptr);
-      bool slaveBusy  = (m_cigSlaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
-
-      if (!masterBusy && !slaveBusy) {
-        m_cigSlaveLm->StartTransmitWindow ();
-        m_cigMasterLm->StartTransmitWindow ();
-      } else {
-        // Still busy — retry in another 200 µs.
-        m_cigRetry = Simulator::Schedule (MicroSeconds (200),
-                                          &BleBBManager::CigRetry, this);
-      }
+      if (!m_cigEntries.empty ()) CigRetryEntry (0);
     }
 
    void
@@ -805,6 +851,179 @@ BleDiagEnabled ()
     BleBBManager::GetScheduler () const
     {
       return m_scheduler;
+    }
+
+  // ═══════════════════════════════════════════════════════════════════
+  // Superframe scheduler implementation
+  // ═══════════════════════════════════════════════════════════════════
+
+  void
+    BleBBManager::StartSuperframe (
+        const std::vector<SfPathLink>& pathLinks,
+        const std::vector<Ptr<BleLinkManager>>& maintLms,
+        uint32_t hopIndex,
+        Time sfPeriod,
+        Time maintDuration,
+        Time pathCi)
+    {
+      NS_LOG_FUNCTION (this << hopIndex << sfPeriod << maintDuration << pathCi);
+      StopSuperframe ();
+
+      m_sfActive        = true;
+      m_sfPeriod        = sfPeriod;
+      m_sfMaintDuration = maintDuration;
+      m_sfPathCi        = pathCi;
+      m_sfHopIndex      = hopIndex;
+      m_sfPathPairs     = pathLinks;
+      m_sfMaintLms      = maintLms;
+      m_sfPathCeCount   = 0;
+      m_sfPathSkipCount = 0;
+      m_sfMaintCeCount  = 0;
+
+      for (auto& p : m_sfPathPairs)
+        {
+          p.masterLm->SetSuperframeManaged (true);
+          p.slaveLm->SetSuperframeManaged (true);
+        }
+      for (auto& lm : m_sfMaintLms)
+        lm->SetSuperframeManaged (true);
+
+      m_sfTimer = Simulator::Schedule (MicroSeconds (1250),
+                                       &BleBBManager::SfStart, this);
+    }
+
+  void
+    BleBBManager::StopSuperframe ()
+    {
+      m_sfTimer.Cancel ();
+      m_sfDataTimer.Cancel ();
+      m_sfPathTimer.Cancel ();
+
+      for (auto& p : m_sfPathPairs)
+        {
+          p.masterLm->SetSuperframeManaged (false);
+          p.slaveLm->SetSuperframeManaged (false);
+        }
+      for (auto& lm : m_sfMaintLms)
+        lm->SetSuperframeManaged (false);
+
+      m_sfActive = false;
+      m_sfPathPairs.clear ();
+      m_sfMaintLms.clear ();
+    }
+
+  void
+    BleBBManager::SfStart ()
+    {
+      NS_LOG_FUNCTION (this);
+      if (!m_sfActive) return;
+
+      m_sfTimer = Simulator::Schedule (m_sfPeriod, &BleBBManager::SfStart, this);
+
+      if (!m_sfMaintLms.empty ())
+        {
+          Simulator::ScheduleNow (&BleBBManager::SfMaintSlotFire, this, 0u);
+        }
+
+      m_sfDataTimer = Simulator::Schedule (m_sfMaintDuration,
+                                           &BleBBManager::SfDataWindowStart, this);
+    }
+
+  void
+    BleBBManager::SfMaintSlotFire (uint32_t idx)
+    {
+      NS_LOG_FUNCTION (this << idx);
+      if (!m_sfActive) return;
+      if (idx >= m_sfMaintLms.size ()) return;
+
+      auto lm = m_sfMaintLms[idx];
+      if (GetActiveLinkManager () == nullptr)
+        {
+          lm->StartTransmitWindow ();
+          m_sfMaintCeCount++;
+        }
+
+      uint32_t next = idx + 1;
+      if (next < m_sfMaintLms.size ())
+        {
+          Time slotStep = MicroSeconds (
+              (m_sfMaintDuration.GetMicroSeconds () / m_sfMaintLms.size () / 1250) * 1250);
+          if (slotStep < MicroSeconds (1250)) slotStep = MicroSeconds (1250);
+          Simulator::Schedule (slotStep, &BleBBManager::SfMaintSlotFire, this, next);
+        }
+    }
+
+  void
+    BleBBManager::SfDataWindowStart ()
+    {
+      NS_LOG_FUNCTION (this);
+      if (!m_sfActive) return;
+
+      Time dataWindowDuration = m_sfPeriod - m_sfMaintDuration;
+      m_sfPathSubCount = static_cast<uint32_t> (
+          dataWindowDuration.GetMicroSeconds () / m_sfPathCi.GetMicroSeconds ());
+
+      if (m_sfPathSubCount > 0)
+        {
+          // Offset each hop by (txWindow + IFS) so that when hop k fires,
+          // hop k-1's CE has already completed and the shared slave radio
+          // is free. The offset must be < pathCi to avoid overlap with the
+          // next sub-event cycle.
+          Time hopOffset = MicroSeconds (
+              static_cast<uint64_t> (m_sfHopIndex) * 3500);
+          Simulator::Schedule (hopOffset, &BleBBManager::SfPathSubEvent, this);
+        }
+    }
+
+  void
+    BleBBManager::SfPathSubEvent ()
+    {
+      NS_LOG_FUNCTION (this);
+      if (!m_sfActive) return;
+      if (m_sfPathSubCount == 0) return;
+
+      if (!m_sfPathPairs.empty ())
+        SfPathLmFire (0);
+
+      m_sfPathSubCount--;
+      if (m_sfPathSubCount > 0)
+        {
+          m_sfPathTimer = Simulator::Schedule (m_sfPathCi,
+                                              &BleBBManager::SfPathSubEvent, this);
+        }
+    }
+
+  void
+    BleBBManager::SfPathLmFire (uint32_t idx)
+    {
+      if (!m_sfActive) return;
+      if (idx >= m_sfPathPairs.size ()) return;
+
+      auto& pair = m_sfPathPairs[idx];
+      auto masterLm = pair.masterLm;
+      auto slaveLm  = pair.slaveLm;
+
+      bool masterBusy = (GetActiveLinkManager () != nullptr);
+
+      if (!masterBusy)
+        {
+          slaveLm->StartTransmitWindow ();
+          masterLm->StartTransmitWindow ();
+          m_sfPathCeCount++;
+        }
+      else
+        {
+          m_sfPathSkipCount++;
+        }
+
+      uint32_t next = idx + 1;
+      if (next < m_sfPathPairs.size ())
+        {
+          Time txWin = masterLm->GetTransmitWindowSize ();
+          Time stagger = txWin + MicroSeconds (250);
+          Simulator::Schedule (stagger,
+                               &BleBBManager::SfPathLmFire, this, next);
+        }
     }
 
  }

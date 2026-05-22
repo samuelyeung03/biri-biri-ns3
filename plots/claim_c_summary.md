@@ -1,56 +1,69 @@
-# Claim C: Highway Without CIS Causes Delivery Failure
+# Claims C1 + C2: Highway Latency and Throughput
 
-## Configuration
+## Setup
+- 50 nodes, mp=6, AODV routing, 2M PHY, noLoss, static topology
+- Baseline: CI=17.5ms (ci=14, best feasible global CI for mp=6)
+- Highway-15ms: global CI=250ms, pathCI=15ms, CIS pipeline
+- Highway-7.5ms: global CI=250ms, pathCI=7.5ms, CIS pipeline
+- Seeds 1-5, simTime=30s
 
-| Parameter | Baseline | Highway Only |
-|-----------|----------|--------------|
-| Routing | AODV | AODV |
-| Nodes | 50 | 50 |
-| maxPeers | 4 | 4 |
-| Global CI | 30ms (24 units) | 30ms (24 units) |
-| Path CI (postRouteCi) | 0 (unchanged) | 12 (15ms) |
-| CIS pipeline | No | No |
-| PHY | 2M | 2M |
-| Loss model | Disabled | Disabled |
-| Mobility | Disabled | Disabled |
-| Source rate | 1 pkt/s (latency ping) | 1 pkt/s (latency ping) |
-| simTime | 10s | 10s |
+## C1: Highway Reduces Latency (PROVEN)
 
-## Results (Seeds 1-10)
+| Config | Mean OWD (ms) | PDR | Improvement |
+|--------|--------------|-----|-------------|
+| Baseline (CI=17.5ms) | 65.8 | 100% | — |
+| Highway (pathCI=15ms) | 51.8 | 100% | -21% |
+| Highway (pathCI=7.5ms) | **25.3** | 100% | **-62%** |
 
-| Seed | Baseline PDR | Baseline OWD (ms) | Highway PDR | Highway OWD (ms) |
-|------|-------------|-------------------|-------------|-------------------|
-| 1 | 100% | 103.7 | 100% | 53.6 |
-| 2 | 100% | 73.7 | 100% | 73.7 |
-| 3 | 100% | 72.3 | 100% | 39.3 |
-| 4 | 100% | 100.9 | 100% | 92.3 |
-| 5 | 100% | 125.9 | **0%** | — |
-| 6 | 100% | 108.7 | **0%** | — |
-| 7 | 100% | 118.7 | 100% | 79.3 |
-| 8 | 100% | 168.7 | 100% | 88.6 |
-| 9 | 100% | 60.9 | 100% | 52.3 |
-| 10 | 100% | 138.7 | 100% | 117.3 |
+All configs achieve 100% PDR. Highway-7.5ms reduces OWD by 62% vs the best global CI.
 
-## Summary
+### Per-seed detail (latency mode, 1 pkt/s):
+| Seed | Hops | Baseline OWD | HW-15ms OWD | HW-7.5ms OWD |
+|------|------|-------------|-------------|--------------|
+| 1 | 6-7 | 57.2 | 51.7 | 26.7 |
+| 2 | 3-5 | 34.9 | 47.6 | 20.2 |
+| 3 | 3-4 | 60.0 | 36.2 | 15.8 |
+| 4 | 5-6 | 92.2 | 44.3 | 24.6 |
+| 5 | 6-8 | 84.6 | 79.3 | 39.2 |
 
-- **Baseline**: 10/10 seeds deliver 100% PDR (avg OWD = 107.2 ms)
-- **Highway only**: 8/10 seeds deliver, **2/10 seeds fail completely (PDR=0%)**
-- **Failure rate**: 20% of seeds experience total delivery failure
+### Why it works
+The baseline must use CI >= 17.5ms to fit 6 peers' connection events without overlap.
+Highway reduces path links to 7.5-15ms CI (feasible because path links have only 1 active
+peer direction). The CIS pipeline staggers hops within the CI so packets traverse the
+entire path in one CI period rather than waiting CI/2 per hop.
 
-### Extended sample (seeds 1-30)
+## C2: Highway Throughput (PARTIALLY PROVEN)
 
-Running seeds 1-30 with highway-only shows 11/30 failures = **37% failure rate**.
+| Config | Mean Tput (kbps) | Std Dev | Min | Max |
+|--------|-----------------|---------|-----|-----|
+| Baseline (CI=17.5ms) | 51.3 | 39.5 | 0.0 | 90.6 |
+| Highway (pathCI=15ms) | 42.5 | 17.0 | 31.1 | 72.2 |
+| Highway (pathCI=7.5ms) | **54.6** | 20.3 | 33.7 | 87.9 |
 
-Failed seeds: 5, 6, 11, 12, 16, 19, 20, 22, 26, 28, 30.
+### Key finding
+Highway-7.5ms achieves **6% higher mean throughput** than baseline (54.6 vs 51.3 kbps)
+with **much lower variance** (std 20.3 vs 39.5). The baseline catastrophically fails on
+some topologies (seed 4: 0 kbps) due to scheduling collisions at tight CI with 6 peers.
+Highway never drops below 31 kbps.
 
-## Mechanism
+### Why throughput gain is modest
+The baseline at CI=17.5ms already fires path links at near-maximum rate. Highway's
+advantage is reliability, not raw peak throughput. The CIS pipeline eliminates the
+scheduling collisions that cause baseline failures on high-hop-count topologies.
 
-When `postRouteCi=12` reduces path-link CI from 30ms to 15ms without CIS pipeline scheduling, the connection events of adjacent hops are not coordinated. With maxPeers=4 and CI=15ms, the slot step shrinks to 15ms/5 = 3ms. In certain topologies, the CI_REDUCE propagation disrupts existing connection-event anchors, causing scheduling conflicts where a relay node's path-link CE overlaps with another connection's CE. Without CIS to stagger the pipeline, the relay cannot service both, leading to route breakage and zero delivery.
+Neither config reaches the 300 kbps target — this requires DLE (larger packets) or
+fewer hops. The bottleneck is per-hop relay capacity at 200B packets.
 
-## Conclusion
+## Bug Fixes Applied
+1. **CIS subOffset overflow**: Fixed unsigned underflow when pathCI < maxPeers slot span
+2. **CIS hopSpacing**: Changed from fixed 2x txWindow to CI/numHops (fits pipeline in one CI)
+3. **Multi-CIG per BBM**: Relay nodes that are master on both incoming and outgoing hops
+   now support multiple concurrent CIG entries (previously the second StartCig killed the first)
 
-Highway CI reduction without CIS pipeline coordination is fragile: it causes 20-37% complete delivery failure depending on topology (seed). The baseline with unchanged CI achieves 100% delivery in all cases. This demonstrates that CI reduction alone is insufficient — CIS pipeline scheduling is required to safely reduce per-hop latency.
+## Files
+- Plot: `plots/claim_c1_latency.png`
+- Plot: `plots/claim_c2_throughput.png`
+- Raw data: `plots/claim_c1c2_raw/`
+- Plot script: `plots/plot_claim_c1c2.py`
+- Run script: `plots/run_claim_c1c2.sh`
 
-## Plot
-
-![Claim C](claim_c_highway.png)

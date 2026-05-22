@@ -1,0 +1,36 @@
+[config] routing=AODV
+[config] simTime=30 routing=AODV RngSeed=1 RngRun=1 speedMin=1 speedMax=5 relayMove=0 relayPause_s=0 relayStepMs=100 relayWaypointMs=1000 nNodes=50 area=100 linkRange=50 maxPeers=6 ttl=6 dstRelay=0 connInterval_ms=250 srcInterval_ms=100 packetSize=200 headerSize=26 totalPktSz=226 ble_bitrate_Mbps=4 tx_time_us_approx=468 txWindow_ms=3 dataStartTime_s=3 BLE_MTU=255
+[t=2.82172s] CIS-UPGRADE  src=0  dst=49  hops=7  path=0 13 3 28 40 42 34 49  ISO_Interval=15000us  subOffset=3250us  hopSpacing=3250us
+[t=2.82172s] CIS-BG-SLOW  slowed=25  bgCI_slots=401  bgCI_ms=501.250  (target=500.000ms, prime coprime w/ 200)
+BLE links created total=142
+Route snapshot to dst=49:
+  node=0 -> nextHop=13 hops=7 connected=1
+  node=3 -> nextHop=28 hops=5 connected=1
+  node=13 -> nextHop=3 hops=6 connected=1
+  node=28 -> nextHop=40 hops=4 connected=1
+  node=30 -> nextHop=49 hops=1 connected=1
+  node=34 -> nextHop=49 hops=1 connected=1
+  node=40 -> nextHop=42 hops=3 connected=1
+  node=42 -> nextHop=34 hops=2 connected=1
+Route chain from src=0 to dst=49: 0 -> 13 -> 3 -> 28 -> 40 -> 42 -> 34 -> 49 [reaches-dst]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30.000s
+  Pkts sent     : 3552
+  Pkts delivered: 698
+  PDR           : 19.7%
+  Avg OWD       : 3783.5 ms
+  Avg hops      : 6.0
+  OWD breakdown : service=16.6 ms + conn-wait(est)=3766.9 ms
+  Per-hop delay : avg=29.9 ms  min=2.8 ms
+  BLE txWinSkip : 1799
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+  CIS path hops : 7
+  CIG active    : 7 hops
+  CIG busy-miss : 10048 events (radio busy at ISO anchor)
+  CIS bg-slowed : 25 links  CI=401slots (501.250 ms)  target was 500.000 ms
+==================

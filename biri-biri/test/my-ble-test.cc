@@ -1835,17 +1835,20 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
 
     uint32_t ciUnits = (g_postRouteCiUnits > 0) ? g_postRouteCiUnits : g_nbConnInterval;
     Time isoInterval = MicroSeconds(ciUnits * 1250);
-    // Each GATT slot occupies slotStep µs.  Place the CIS sub-event at the
-    // midpoint of the largest gap (between last GATT slot and end of CI).
-    // slotStep = floor(CI / maxPeers / 1250) * 1250
-    uint64_t slotStepUs = (ciUnits * 1250ULL / g_maxPeers / 1250) * 1250;
-    // Last GATT slot ends at (maxPeers-1)*slotStep + txWindow
-    uint64_t lastGattEndUs = (g_maxPeers - 1) * slotStepUs
-                           + static_cast<uint64_t>(g_txWindowMs * 1000);
-    // Place CIS sub-event midway in the remaining idle gap.
-    uint64_t subOffsetUs = lastGattEndUs
-                         + (ciUnits * 1250ULL - lastGattEndUs) / 2;
+    // Place CIS sub-event within the path CI.  When postRouteCi is active,
+    // path links are dedicated so we place at a small guard offset.
+    uint64_t ciUs = ciUnits * 1250ULL;
+    uint64_t subOffsetUs = static_cast<uint64_t>(g_txWindowMs * 1000) + 250;
+    if (subOffsetUs > ciUs / 2) subOffsetUs = 250;
     Time subOffset = MicroSeconds(subOffsetUs);
+
+    // Spread hops evenly across the ISO_Interval so the pipeline fits in one CI.
+    uint64_t numHops = path.size() - 1;
+    uint64_t hopSpacingUs = (numHops > 1) ? (ciUs / numHops) : ciUs;
+    // Clamp to at least txWindow + guard so consecutive hops don't overlap.
+    uint64_t minSpacing = static_cast<uint64_t>(g_txWindowMs * 1000) + 250;
+    if (hopSpacingUs < minSpacing) hopSpacingUs = minSpacing;
+    const Time hopSpacing = MicroSeconds(hopSpacingUs);
 
     std::cout << "[t=" << Simulator::Now().GetSeconds() << "s] CIS-UPGRADE"
               << "  src=" << src << "  dst=" << dst
@@ -1853,16 +1856,7 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
     for (uint32_t n : path) std::cout << n << " ";
     std::cout << " ISO_Interval=" << isoInterval.GetMicroSeconds() << "us"
               << "  subOffset=" << subOffsetUs << "us"
-              << "  hopSpacing=" << (g_txWindowMs * 2000) << "us" << std::endl;
-
-    // Each successive hop is staggered by 2×txWindow so that an intermediate
-    // node (slave for hop k−1, master for hop k) has time to finish its
-    // upstream CE before its downstream CIG fires.  All hops fire at the
-    // same ISO_Interval cadence; the absolute anchor offsets are:
-    //   hop k : now + subOffset + k * 2*txWindow
-    // For a 3-hop path with txWindow=3ms this produces:
-    //   hop 0 → 26.5ms,  hop 1 → 32.5ms (ISO 1, 2.5ms),  hop 2 → 38.5ms (ISO 1, 8.5ms)
-    const Time hopSpacing = MicroSeconds(static_cast<uint64_t>(g_txWindowMs * 1000 * 2));
+              << "  hopSpacing=" << hopSpacingUs << "us" << std::endl;
 
     for (size_t k = 0; k + 1 < path.size(); ++k) {
         uint32_t from = path[k];
@@ -1895,6 +1889,14 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
         // Subsequent fires are every isoInterval, managed entirely inside BleBBManager.
         Time hopAnchorOffset = subOffset + hopSpacing * (int64_t)k;
         Time anchorTime      = Simulator::Now() + hopAnchorOffset;
+
+        uint32_t masterNode = masterBbm->GetNetDevice()->GetNode()->GetId();
+        if (g_debugVerbose) {
+            std::cout << "  CIG hop " << k << ": " << from << "->" << to
+                      << " masterBBM=node" << masterNode
+                      << " anchor=" << hopAnchorOffset.GetMicroSeconds() << "us"
+                      << std::endl;
+        }
         masterBbm->StartCig(masterLm, slaveLm, anchorTime, isoInterval);
 
         g_cisPath[hkey] = CisHop{masterLm, slaveLm, masterBbm, hopAnchorOffset};
@@ -4023,6 +4025,7 @@ main(int argc, char* argv[])
         }
 
         std::cout << "\n=== CONCLUSION ===" << std::endl;
+        BleLinkManager::PrintCeDiag();
         std::cout << "  Routing       : " << routingName << std::endl;
         std::cout << "  Nodes         : " << g_nNodes
                   << "  src=" << g_srcNode << "  dst=" << g_dstNode << std::endl;
