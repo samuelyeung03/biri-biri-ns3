@@ -1829,17 +1829,18 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
         return;
     }
 
-    Time isoInterval = MicroSeconds(g_nbConnInterval * 1250);
+    uint32_t ciUnits = (g_postRouteCiUnits > 0) ? g_postRouteCiUnits : g_nbConnInterval;
+    Time isoInterval = MicroSeconds(ciUnits * 1250);
     // Each GATT slot occupies slotStep µs.  Place the CIS sub-event at the
     // midpoint of the largest gap (between last GATT slot and end of CI).
     // slotStep = floor(CI / maxPeers / 1250) * 1250
-    uint64_t slotStepUs = (g_nbConnInterval * 1250ULL / g_maxPeers / 1250) * 1250;
+    uint64_t slotStepUs = (ciUnits * 1250ULL / g_maxPeers / 1250) * 1250;
     // Last GATT slot ends at (maxPeers-1)*slotStep + txWindow
     uint64_t lastGattEndUs = (g_maxPeers - 1) * slotStepUs
                            + static_cast<uint64_t>(g_txWindowMs * 1000);
     // Place CIS sub-event midway in the remaining idle gap.
     uint64_t subOffsetUs = lastGattEndUs
-                         + (g_nbConnInterval * 1250ULL - lastGattEndUs) / 2;
+                         + (ciUnits * 1250ULL - lastGattEndUs) / 2;
     Time subOffset = MicroSeconds(subOffsetUs);
 
     std::cout << "[t=" << Simulator::Now().GetSeconds() << "s] CIS-UPGRADE"
