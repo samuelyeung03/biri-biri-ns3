@@ -2,6 +2,9 @@
 #include <cstdint>
 #include <limits>
 #include <functional>
+#include <vector>
+#include <set>
+#include <map>
 
 // Shared mutable simulation state — written by any node, read by the test
 // conclusion. Per-node slot tracking is private to each GattClientManager
@@ -30,10 +33,30 @@ struct SimContext
     uint32_t sourceSeq           = 0;
     uint32_t sduSentCount        = 0;  // AODV/DSR: logical SDUs sent
 
+    // ── Per-node stats vectors ────────────────────────────────────────────
+    std::vector<uint32_t> nodeRecvCount;
+    std::vector<uint32_t> nodeFwdCount;
+    std::vector<uint32_t> nodeTxWinSkip;
+    std::vector<uint32_t> nodeLinkCreateCount;
+    std::vector<std::set<uint32_t>> nodeUsedSlots;
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> linkSlotMap;
+
     // ── Per-packet delivery hook (set by test suite) ──────────────────────
     // Mirrors bitchat NetworkMetricsManager per-packet callbacks.
     std::function<void(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs)>
         perPktDeliveryHook;
+
+    bool earlyStop = false;
+
+    void AllocNodeVectors(uint32_t nNodes)
+    {
+        nodeRecvCount.assign(nNodes, 0);
+        nodeFwdCount.assign(nNodes, 0);
+        nodeTxWinSkip.assign(nNodes, 0);
+        nodeLinkCreateCount.assign(nNodes, 0);
+        nodeUsedSlots.assign(nNodes, std::set<uint32_t>{});
+        linkSlotMap.clear();
+    }
 
     void Reset()
     {
@@ -51,5 +74,12 @@ struct SimContext
         sourceSeq            = 0;
         sduSentCount         = 0;
         perPktDeliveryHook   = nullptr;
+        earlyStop            = false;
+        nodeRecvCount.clear();
+        nodeFwdCount.clear();
+        nodeTxWinSkip.clear();
+        nodeLinkCreateCount.clear();
+        nodeUsedSlots.clear();
+        linkSlotMap.clear();
     }
 };
