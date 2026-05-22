@@ -1,63 +1,60 @@
-#!/usr/bin/env python3
-"""Claim D: CIS pipeline is reliable but CI-bounded."""
 import matplotlib.pyplot as plt
 import numpy as np
 
-# Results from simulations (excluding seed 6 which had no route in both configs)
-# Config 1: Baseline CI=30ms, seeds 1-10 (excl seed 6)
-baseline_30_owd = [103.5, 153.2, 148.5, 118.5, 103.5, 48.5, 123.2, 138.2, 78.2]
-baseline_30_pdr = [100, 100, 100, 100, 100, 100, 100, 100, 100]
+configs = ['Baseline\n(CI=250ms)', 'Highway\nOnly', 'CIS\nOnly', 'CIS +\nHighway']
 
-# Config 2: CIS CI=30ms, seeds 1-10 (excl seed 6)
-cis_30_owd = [76.6, 160.6, 114.2, 115.2, 88.5, 47.2, 107.7, 124.3, 57.9]
-cis_30_pdr = [100, 98.6, 100, 100, 100, 100, 95.7, 100, 100]
+baseline = [
+    (96.3, 927.3), (100, 607.3), (100, 462.3), (100, 822.3), (100, 1427.3),
+    (100, 502.3), (100, 857.3), (100, 857.3), (81.5, 3161.4), (100, 502.3)
+]
+highway = [
+    (3.7, 927.3), (3.7, 107.3), (0, None), (0, None), (3.7, 1177.3),
+    (0, None), (3.7, 607.3), (100, 940.6), (85.2, 4056.7), (3.7, 26.1)
+]
+cis_only = [
+    (100, 290.3), (100, 276.0), (100, 263.5), (100, 284.4), (100, 329.8),
+    (100, 193.5), (100, 249.4), (100, 381.0), (77.8, 2918.3), (100, 241.0)
+]
+cis_hw = [
+    (100, 25.5), (100, 19.0), (100, 15.8), (100, 22.3), (100, 28.8),
+    (100, 15.8), (100, 22.3), (100, 19.0), (85.2, 3361.5), (100, 19.0)
+]
 
-# Config 3: Baseline CI=250ms, seeds 1-5
-baseline_250_owd = [np.nan, 9053.3, 1403.3, np.nan, np.nan]
-baseline_250_pdr = [0, 38.9, 0.4, 0, 0]
+def stats(data):
+    pdrs = [d[0] for d in data]
+    owds = [d[1] for d in data if d[1] is not None]
+    return np.mean(pdrs), np.std(pdrs), np.mean(owds) if owds else 0, np.std(owds) if owds else 0
 
-# Config 4: CIS CI=250ms, seeds 1-5
-cis_250_owd = [8598.2, 8999.9, 9320.1, 8422.1, 8886.6]
-cis_250_pdr = [40.4, 38.9, 37.4, 40.4, 38.9]
+all_data = [baseline, highway, cis_only, cis_hw]
+mean_pdrs = [stats(d)[0] for d in all_data]
+std_pdrs = [stats(d)[1] for d in all_data]
+mean_owds = [stats(d)[2] for d in all_data]
+std_owds = [stats(d)[3] for d in all_data]
 
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 5))
+x = np.arange(len(configs))
+colors = ['#4472C4', '#ED7D31', '#70AD47', '#5B9BD5']
 
-# Left panel: OWD comparison
-x = np.arange(2)
-width = 0.35
-mean_owd = [np.mean(baseline_30_owd), np.nanmean([o for o in baseline_250_owd if not np.isnan(o)])]
-mean_owd_cis = [np.mean(cis_30_owd), np.mean(cis_250_owd)]
-std_owd = [np.std(baseline_30_owd), np.nanstd([o for o in baseline_250_owd if not np.isnan(o)])]
-std_owd_cis = [np.std(cis_30_owd), np.std(cis_250_owd)]
-
-bars1 = ax1.bar(x - width/2, mean_owd, width, yerr=std_owd, label='Baseline', color='#d62728', capsize=4)
-bars2 = ax1.bar(x + width/2, mean_owd_cis, width, yerr=std_owd_cis, label='CIS Pipeline', color='#1f77b4', capsize=4)
-ax1.axhline(y=100, color='green', linestyle='--', linewidth=1.5, label='RTC target (100ms)')
+bars1 = ax1.bar(x, mean_pdrs, yerr=std_pdrs, capsize=5, color=colors, edgecolor='black', linewidth=0.5)
+ax1.set_ylabel('PDR (%)', fontsize=12)
+ax1.set_title('Packet Delivery Ratio', fontsize=12)
 ax1.set_xticks(x)
-ax1.set_xticklabels(['CI = 30ms', 'CI = 250ms'])
-ax1.set_ylabel('Mean OWD (ms)')
-ax1.set_title('One-Way Delay')
-ax1.legend(loc='upper left')
-ax1.set_yscale('log')
-ax1.set_ylim(10, 20000)
+ax1.set_xticklabels(configs, fontsize=9)
+ax1.set_ylim(0, 110)
+ax1.axhline(y=95, color='red', linestyle='--', alpha=0.5, label='95% threshold')
+ax1.legend(fontsize=9)
+for i, v in enumerate(mean_pdrs):
+    ax1.text(i, v + std_pdrs[i] + 2, f'{v:.1f}%', ha='center', fontsize=9, fontweight='bold')
 
-# Right panel: PDR comparison
-mean_pdr = [np.mean(baseline_30_pdr), np.mean(baseline_250_pdr)]
-mean_pdr_cis = [np.mean(cis_30_pdr), np.mean(cis_250_pdr)]
-std_pdr = [np.std(baseline_30_pdr), np.std(baseline_250_pdr)]
-std_pdr_cis = [np.std(cis_30_pdr), np.std(cis_250_pdr)]
-
-bars3 = ax2.bar(x - width/2, mean_pdr, width, yerr=std_pdr, label='Baseline', color='#d62728', capsize=4)
-bars4 = ax2.bar(x + width/2, mean_pdr_cis, width, yerr=std_pdr_cis, label='CIS Pipeline', color='#1f77b4', capsize=4)
-ax2.axhline(y=100, color='gray', linestyle=':', linewidth=1)
+bars2 = ax2.bar(x, mean_owds, yerr=std_owds, capsize=5, color=colors, edgecolor='black', linewidth=0.5)
+ax2.set_ylabel('OWD (ms)', fontsize=12)
+ax2.set_title('One-Way Delay', fontsize=12)
 ax2.set_xticks(x)
-ax2.set_xticklabels(['CI = 30ms', 'CI = 250ms'])
-ax2.set_ylabel('PDR (%)')
-ax2.set_title('Packet Delivery Ratio')
-ax2.set_ylim(0, 110)
-ax2.legend(loc='lower left')
+ax2.set_xticklabels(configs, fontsize=9)
+for i, v in enumerate(mean_owds):
+    ax2.text(i, v + std_owds[i] + 20, f'{v:.0f}', ha='center', fontsize=9, fontweight='bold')
 
-fig.suptitle('Claim D: CIS Pipeline — Reliable but CI-Bounded', fontsize=13, fontweight='bold')
+fig.suptitle('CIS Fixes Highway Reliability (50 nodes, mp=6, 2M PHY)', fontsize=13, fontweight='bold')
 plt.tight_layout()
-plt.savefig('/home/samuelyeung03/ns3/biri-biri-ns3/plots/claim_d_cis_alone.png', dpi=150, bbox_inches='tight')
+plt.savefig('/home/samuelyeung03/ns3/biri-biri-ns3/plots/claim_d_reliability.png', dpi=150, bbox_inches='tight')
 print("Plot saved.")

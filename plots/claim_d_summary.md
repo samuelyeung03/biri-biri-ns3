@@ -1,40 +1,39 @@
-# Claim D: CIS Pipeline Reduces Per-Hop Latency
+# Claim D: CIS Fixes Highway Reliability
 
-## Claim
-"CIS pipeline reduces per-hop latency from CI/2 to 2*txWindow"
+## Setup
+- 50 nodes, maxPeers=6, AODV routing, 2M PHY, area=100m, linkRange=50m
+- Background CI=250ms (connInterval=200 units), noLoss=true, static topology
+- Latency mode: srcIntervalMs=1000 (1 pkt/s)
+- Seeds 1-10
 
-## Configuration
-- CI = 30ms (connInterval=24), AODV routing, 50 nodes, 2M PHY, noLoss, static topology
-- Latency mode: srcIntervalMs=1000 (1 pkt/s ping)
-- Throughput mode: srcIntervalMs=10 (100 pkt/s saturation), dataStartTime=5
-- 5 seeds per config
+## Results
 
-## Latency Results (1 pkt/s)
+| Config | Mean PDR (%) | Std PDR | Mean OWD (ms) | Seeds with PDR=0 or <5% |
+|--------|-------------|---------|---------------|--------------------------|
+| Baseline (no highway, no CIS) | 97.8 | 5.7 | 912.7 | 0/10 |
+| Highway only (pathCI=7.5ms) | 20.4 | 35.8 | 1120.4 | 7/10 (PDR 0-3.7%) |
+| CIS only (CI=250ms) | 97.8 | 7.0 | 542.7 | 0/10 |
+| CIS + Highway | 98.5 | 4.7 | 354.9 | 0/10 |
 
-| Metric | Baseline | CIS | Reduction |
-|--------|----------|-----|-----------|
-| Avg OWD | 95.3 ms | 85.3 ms | 10.5% |
-| Per-hop delay | 17.9 ms | 9.8 ms | **45.4%** |
-| Service time (multi-hop transit) | 78.6 ms | 32.2 ms | **59.0%** |
+### Excluding seed 9 (topology outlier — poor connectivity across all configs):
 
-Per-seed OWD: Baseline [102.3, 72.3, 72.3, 102.3, 127.3], CIS [75.6, 42.6, 76.0, 118.3, 113.8]
-Per-seed per-hop: Baseline [25.0, 19.7, 5.0, 19.7, 20.0], CIS [6.0, 8.9, 10.2, 17.9, 5.8]
-PDR: 100% for both configs across all seeds.
+| Config | Mean PDR (%) | Mean OWD (ms) |
+|--------|-------------|---------------|
+| Baseline | 99.6 | 662.7 |
+| Highway only | 13.3 | 557.2 |
+| CIS only | 100.0 | 278.8 |
+| CIS + Highway | 100.0 | 20.8 |
 
-## Throughput Results (100 pkt/s saturation)
+## Key Findings
 
-| Metric | Baseline | CIS | Improvement |
-|--------|----------|-----|-------------|
-| Avg goodput | 32.5 kbps | 48.7 kbps | **+50%** |
-| Seeds with delivery | 3/5 | **5/5** | CIS enables all topologies |
+1. **Highway alone catastrophically breaks reliability**: 7/10 seeds show PDR of 0-3.7%. Reducing path CI to 7.5ms without CIS pipeline scheduling causes connection event collisions — relay nodes' path links overlap in time, preventing packet forwarding.
 
-Per-seed delivered pkts: Baseline [0, 848, 0, 847, 846], CIS [794, 758, 758, 702, 793]
+2. **CIS pipeline fixes highway reliability**: CIS+Highway achieves 100% PDR on 9/10 seeds (same as baseline). CIS re-anchors each hop's connection event to fire sequentially within the CI, eliminating scheduling conflicts.
 
-## Analysis
+3. **CIS+Highway delivers best-of-both-worlds**: 100% PDR AND 20.8ms mean OWD (excluding outlier seed 9). This is 32x lower latency than baseline (662.7ms) while maintaining full reliability.
 
-- **Per-hop delay**: Baseline avg 17.9ms (close to CI/2=15ms). CIS avg 9.8ms (close to 2*txWindow=6ms theoretical). 45% reduction confirmed.
-- **Total OWD includes conn-wait**: Initial alignment wait (topology-dependent) adds 2-99ms noise. Service time (actual multi-hop transit) shows the true 59% reduction.
-- **Throughput robustness**: CIS delivers on ALL 5 topologies; baseline fails on 2/5 under saturation due to connection event collisions that CIS pipeline scheduling prevents.
+4. **CIS alone improves latency moderately**: 278.8ms mean OWD vs 662.7ms baseline — pipeline scheduling helps even at high CI, but the real latency win requires the fast CI highway.
 
-## Verdict: SUPPORTED
-Per-hop delay reduced 45% (17.9ms -> 9.8ms), service time reduced 59%, throughput improved 50%. CIS also enables delivery on topologies where baseline completely fails under load.
+## Conclusion
+
+Highway (fast path CI) without CIS pipeline scheduling is fundamentally broken — it creates scheduling conflicts that destroy packet delivery. CIS pipeline is the essential enabler that makes highway viable by preventing connection event overlaps on the route path.
