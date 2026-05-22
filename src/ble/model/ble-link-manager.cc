@@ -34,7 +34,7 @@
 namespace ns3 {
 
   NS_LOG_COMPONENT_DEFINE ("BleLinkManager");
-  
+
   NS_OBJECT_ENSURE_REGISTERED (BleLinkManager);
 
   TypeId
@@ -47,6 +47,8 @@ namespace ns3 {
         ;
       return tid;
     }
+
+  void BleLinkManager::PrintCeDiag() {}
 
   BleLinkManager::BleLinkManager ()
   {
@@ -751,6 +753,8 @@ namespace ns3 {
        NS_LOG_FUNCTION (this);
        // CIG-managed LMs are driven exclusively by BleBBManager::CigFire.
        if (m_cigManaged) return;
+       // Superframe-managed LMs are driven by the superframe scheduler.
+       if (m_superframeManaged) return;
 
        // Apply a pending CI + offset update when the Instant is reached.
        // Both master and slave reach the same connEventCounter at the same
@@ -798,7 +802,7 @@ namespace ns3 {
 
        // Compute the staggered TX-window offset for this LM (slot 0 = offset 0).
        Time offset = MicroSeconds (0);
-       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_cigManaged)
+       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_cigManaged && !m_superframeManaged)
          offset = m_bbManager->ComputeStaggerOffset (this, newInterval);
 
        // Store as a pending update at Instant = currentCounter + 2.
@@ -809,11 +813,23 @@ namespace ns3 {
 
        // Trigger the coordinator to set pending updates on all other master LMs
        // on this node with staggered offsets (slots 1, 2, …).
-       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_cigManaged)
+       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_cigManaged && !m_superframeManaged)
          {
            Time step = std::max (GetTransmitWindowSize (), MicroSeconds (3000));
            m_bbManager->CoordinateConnIntervalUpdate (this, newInterval, step);
          }
+     }
+
+   void
+     BleLinkManager::UpdateSingleConnInterval (Time newInterval)
+     {
+       NS_LOG_FUNCTION (this << newInterval);
+
+       // Apply via pending update at instant = counter + 2 (BLE spec compliant).
+       // The caller must also call this on the peer LM so both sides apply
+       // at the same connEventCounter — mirroring LL_CONNECTION_UPDATE_IND.
+       uint16_t instant = static_cast<uint16_t> (m_connEventCounter + 2);
+       SetPendingUpdate (instant, newInterval, MicroSeconds (0));
      }
 
    void
@@ -897,18 +913,18 @@ namespace ns3 {
      BleLinkManager::SendNextPacket()
      {
        NS_LOG_FUNCTION (this);
-       Time currentTime = Simulator::Now();
        NS_ASSERT (this->GetState() != SCANNER ); // A scanner cannot send data.
-       
+
        bool readyForNewData;
        if (this->GetState() == ADVERTISER )
          readyForNewData = true; // Advertising will not get ack
        else
          readyForNewData = ManageSequenceNumberTX();
-       
-       if (IsInsideLastTransmitWindow (currentTime))
+
+       // Zephyr model: no window timer check.  The CE is open as long as
+       // activeLinkManager == this.  Just send.
        {
-           if (this->GetCurrentPacket () != nullptr && (! readyForNewData) 
+           if (this->GetCurrentPacket () != nullptr && (! readyForNewData)
                && (! (this->GetState() == ADVERTISER)))
            {
              // Transmission of a packet failed during the last
@@ -953,6 +969,8 @@ namespace ns3 {
                packet->AddHeader(bmh1);
                this->SetCurrentPacket (packet);
                m_onePacketSend =true;
+               if (!m_txCompleteCb.IsNull ())
+                 m_txCompleteCb (Ptr<BleLinkManager>(this));
              }
              else
              {
@@ -1032,13 +1050,6 @@ namespace ns3 {
              this->SetState(SCANNER);
            }
        }
-       else
-       {
-       //  NS_LOG_INFO("No Time left inside this window");
-          this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
-          
-          this->GetBBManager()->SetActiveLinkManager(0);
-       }
      }
 
    void
@@ -1046,40 +1057,38 @@ namespace ns3 {
      {
        NS_LOG_FUNCTION (this);
        this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
-       // Keep current packet until ACK/NACK is processed in the receive phase.
-       // If we clear it here, a NACK/missing ACK cannot trigger true
-       // retransmission and we silently drop in-flight data.
-       Time currentTime = Simulator::Now();
-       // Fix: in real BLE the master ALWAYS waits for the slave ACK/response
-       // after each transmitted frame.  The original condition only waited when
-       // the slave had indicated "more data" (MD bit), so the slave's NESN
-       // (ACK of the master's SN) was never received on a fresh connection
-       // event.  This caused the master's m_receivedPeerNESN to stay at its
-       // initial value, preventing SN advancement: every packet after the first
-       // looked like a duplicate at the slave (SN never flipped).
-       // Allowing the master to always PrepareForReception costs at most one
-       // extra round-trip per idle connection event (keep-alive exchange), which
-       // CheckReceivedAckPacket already handles via the MD=false+keepAlive gate.
        bool masterMustAck = (expectedRole == MASTER_ROLE);
-       if (IsInsideLastTransmitWindow (currentTime)
-           && (GetPeerHasMoreData() || masterMustAck))
+
+       if (GetPeerHasMoreData() || masterMustAck)
        {
-         // BLE spec §6.C.4: after transmitting, the master switches to RX
-         // *immediately* (no T_IFS wait on the listener side).  The slave waits
-         // T_IFS from receiving the last bit before it starts transmitting.
-         // Using Schedule(T_IFS) here made the master try to enter RX_BUSY at
-         // T+T_IFS+RX_PREP_TIME = T+200µs — the exact moment the slave's
-         // StartTx fires.  Because channel.StartTx is called before EndTx is
-         // scheduled in BlePhy::StartTx, the slave's event chain always runs
-         // first, so N0.StartRx sees state==RX (not RX_BUSY) and silently
-         // drops every slave response, permanently stalling the ARQ SN counter.
-         // ScheduleNow fires PrepareForReception at the same sim-step as
-         // HandleTXDone, setting RX_BUSY at T+RX_PREP_TIME=T+50µs — well
-         // before the slave's first bit arrives at T+T_IFS+TX_PREP_TIME=T+200µs.
-         Simulator::ScheduleNow(
-             &BleLinkController::PrepareForReception,
-             this->GetBBManager()->GetLinkController(),
-             this);
+         if (m_endOfCurrentWindow.IsPending())
+           m_endOfCurrentWindow.Cancel();
+         Time slotTime;
+         if (m_superframeManaged)
+         {
+           // Extend by one PDU round-trip, but cap total CE at txWindow.
+           Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
+           Time remaining = GetTransmitWindowSize () - elapsed;
+           slotTime = std::min (MicroSeconds (1500), remaining);
+           if (slotTime <= MicroSeconds (0))
+           {
+             this->GetBBManager()->SetActiveLinkManager(0);
+             return;
+           }
+         }
+         else
+         {
+           int numLinks = 0;
+           for (auto& lm2 : this->GetBBManager()->GetAllLinkManagers())
+             if (lm2->GetExpectedRole() == MASTER_ROLE || lm2->GetExpectedRole() == SLAVE_ROLE)
+               numLinks++;
+           if (numLinks < 2) numLinks = 2;
+           slotTime = GetConnInterval() / numLinks;
+         }
+         m_endOfCurrentWindow = Simulator::Schedule(
+             slotTime,
+             &BleLinkManager::EndTransmitWindow, this);
+         this->GetBBManager()->GetLinkController()->PrepareForReception(this);
        }
        else
        {
@@ -1126,8 +1135,24 @@ namespace ns3 {
 
          SetLastTransmitWindowTime(Simulator::Now());
          m_connEventCounter++;   // advance counter every CE, enabling Instant tracking
+         // Slot timeout = CI / numLinks on this node (fair share).
+         // For superframe-managed LMs, use txWindow as the CE bound.
+         Time slotTime;
+         if (m_superframeManaged)
+         {
+           slotTime = GetTransmitWindowSize ();
+         }
+         else
+         {
+           int numLinks = 0;
+           for (auto& lm2 : this->GetBBManager()->GetAllLinkManagers())
+             if (lm2->GetExpectedRole() == MASTER_ROLE || lm2->GetExpectedRole() == SLAVE_ROLE)
+               numLinks++;
+           if (numLinks < 2) numLinks = 2;
+           slotTime = GetConnInterval() / numLinks;
+         }
          m_endOfCurrentWindow = Simulator::Schedule (
-             GetTransmitWindowSize(),
+             slotTime,
              &BleLinkManager::EndTransmitWindow,
              this);
 
@@ -1262,7 +1287,7 @@ namespace ns3 {
      {
        NS_LOG_FUNCTION (this);
 
-       NS_LOG_INFO (this << " End of a TransmitWindow, my Role = " 
+       NS_LOG_INFO (this << " End of a TransmitWindow, my Role = "
            << expectedRole << " my link = " 
            << this->GetAssociatedLink() 
            << " this BBM = " << this->GetBBManager());
@@ -1283,38 +1308,10 @@ namespace ns3 {
        }
        else if (this->GetBBManager()->GetActiveLinkManager() == this)
        {
-         if (this->GetBBManager()->GetPhy()->GetState () == BlePhy::State::RX)
-         {
-           // BB manager is prepared to receive packet, 
-           // but no packet will be comming 
-           this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
-           this->GetBBManager()->SetActiveLinkManager(0);
- 
-           NS_LOG_INFO (" TXWindow closed, I was still in receive mode");
-         }
-         else if (this->GetBBManager()->GetPhyState() == BlePhy::State::IDLE)
-         {
-           this->GetBBManager()->SetActiveLinkManager(0);
-         }
-         else
-         {
-           if (this->GetBBManager()->GetPhy()->GetState() == BlePhy::State::RX_BUSY)
-           {
-             // Stuck in RX_BUSY: PrepareRX was called but no packet arrived and
-             // no EndRx will ever fire to return to IDLE.  Force IDLE so future
-             // windows can transmit again.
-             NS_LOG_WARN (" End of transmitwindow, PHY stuck in RX_BUSY — forcing IDLE");
-             this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
-           }
-           else
-           {
-             // PHY is still TX-busy when the window expires (a late-started
-             // transmission that overlaps the window boundary). The in-flight TX
-             // will complete on its own through HandleTXDone.
-             NS_LOG_WARN (" End of transmitwindow, but still TX-busy — clearing active LM");
-           }
-           this->GetBBManager()->SetActiveLinkManager(0);
-         }
+         // Timeout fired — slave didn't respond within the slot.
+         // Force-release (Zephyr CRC timeout / preemption).
+         this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
+         this->GetBBManager()->SetActiveLinkManager(0);
        }
 
      }
@@ -1419,6 +1416,7 @@ namespace ns3 {
        if (myBBM != nullptr)
          myBBM->RemoveLinkManager(this);
      }
+
 
 }
 

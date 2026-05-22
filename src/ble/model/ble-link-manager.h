@@ -76,6 +76,7 @@ namespace ns3 {
       void DoDispose ();
 
       static TypeId GetTypeId (void);
+      static void PrintCeDiag();
 
       void SetState(State state);
       State GetState();
@@ -93,8 +94,8 @@ namespace ns3 {
           uint32_t nbTxWindowOffset, uint32_t nbConnectionInterval);
 
       void SetupLink(
-          std::vector<Ptr<BleLinkManager>> otherLinkManagers, 
-          bool scheduled, uint32_t nbTxWindowOffset, 
+          std::vector<Ptr<BleLinkManager>> otherLinkManagers,
+          bool scheduled, uint32_t nbTxWindowOffset,
           uint32_t nbConnectionInterval, bool collAvoid);
 
       Ptr<BleLink> GetAssociatedLink();
@@ -121,6 +122,10 @@ namespace ns3 {
       // new interval takes effect immediately (mirrors LL_CONNECTION_UPDATE_IND).
       void UpdateConnInterval (Time newInterval);
 
+      // Reduce CI on this single link without affecting other links on the node.
+      // Uses BleBBManager::UpdateSingleLinkCI to find a free slot.
+      void UpdateSingleConnInterval (Time newInterval);
+
       // CIS support: cancel the pending CE timer and reschedule it to fire at
       // an exact absolute simulation time.  Used after a triggered-early CE to
       // snap the link back to its original slot offset so it does not drift
@@ -133,6 +138,16 @@ namespace ns3 {
       // accumulating and causing supervision-miss cascades.
       void SetCigManaged (bool v) { m_cigManaged = v; }
       bool IsCigManaged  ()       { return m_cigManaged; }
+
+      // Superframe gating: when true, PrepareNextTransmitWindow is suppressed.
+      // Only the superframe scheduler in BleBBManager drives this LM's firing.
+      void SetSuperframeManaged (bool v) { m_superframeManaged = v; }
+      bool IsSuperframeManaged  ()       { return m_superframeManaged; }
+
+      // HCI-style TX-complete callback: fires each time a PDU is dequeued
+      // and transmitted over the air. Used for app-level flow control.
+      void SetTxCompleteCallback (ns3::Callback<void, Ptr<BleLinkManager>> cb)
+      { m_txCompleteCb = cb; }
 
       // CIS pipeline: cancel the pending CE timer, re-anchor the transmit-window
       // offset to newOffset, and schedule the next window using offset-based
@@ -203,6 +218,7 @@ namespace ns3 {
       void SetPeerHasMoreData (bool md);
       bool GetPeerHasMoreData (void);
       bool GetOnePacketSend (void) { return m_onePacketSend; }
+      void SetOnePacketSend (bool v) { m_onePacketSend = v; }
       Role GetExpectedRole (void) { return expectedRole; }
 
       /*
@@ -269,6 +285,8 @@ namespace ns3 {
       // function, set to true by SetLastTransmitWindowTime ()
       bool m_firstTransmitWindowDone;
       bool m_cigManaged = false;    // true ⇒ PrepareNextTransmitWindow is a no-op
+      bool m_superframeManaged = false; // true ⇒ driven by superframe scheduler
+      Callback<void, Ptr<BleLinkManager>> m_txCompleteCb;
 
       EventId m_nextWindow;
       EventId m_endOfCurrentWindow;
@@ -331,6 +349,7 @@ namespace ns3 {
 
       // Supervision-timeout enforcement
       uint32_t m_missedWindowCount;         // consecutive skipped TX windows
+      uint32_t m_cePduCount = 0;
       bool m_linkDropDone = false;          // guard against double DropLink execution
       Callback<void, Ptr<BleLinkManager>> m_linkDropCallback;
   };
