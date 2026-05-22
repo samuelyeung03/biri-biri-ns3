@@ -66,28 +66,27 @@ private:
         uint32_t nh = getNextHop();
         if (nh == UINT32_MAX)
         {
-            ns3::Simulator::Schedule(ns3::MilliSeconds(10), &BackpressureSource::Tick, this);
+            ns3::Simulator::Schedule(ns3::MilliSeconds(50), &BackpressureSource::Tick, this);
             return;
         }
 
         auto lm = getLinkManager(nh);
         if (!lm)
         {
-            ns3::Simulator::Schedule(ns3::MilliSeconds(10), &BackpressureSource::Tick, this);
+            ns3::Simulator::Schedule(ns3::MilliSeconds(50), &BackpressureSource::Tick, this);
             return;
         }
 
         uint32_t qDepth = lm->GetQueue()->GetCurrentSize().GetValue();
-        if (qDepth >= credits)
+        uint32_t room = (qDepth < credits) ? (credits - qDepth) : 0;
+        for (uint32_t i = 0; i < room; ++i)
         {
-            ns3::Simulator::Schedule(ns3::MicroSeconds(ciUnits * 1250),
-                                     &BackpressureSource::Tick, this);
-            return;
+            auto pkt = ns3::Create<ns3::Packet>(pktSize + overhead);
+            uint32_t nowUs = static_cast<uint32_t>(ns3::Simulator::Now().GetMicroSeconds());
+            sendPacket(m_seq++, pkt, nowUs);
         }
 
-        auto pkt = ns3::Create<ns3::Packet>(pktSize + overhead);
-        uint32_t nowUs = static_cast<uint32_t>(ns3::Simulator::Now().GetMicroSeconds());
-        sendPacket(m_seq++, pkt, nowUs);
-        ns3::Simulator::ScheduleNow(&BackpressureSource::Tick, this);
+        ns3::Simulator::Schedule(ns3::MicroSeconds(ciUnits * 1250),
+                                 &BackpressureSource::Tick, this);
     }
 };
