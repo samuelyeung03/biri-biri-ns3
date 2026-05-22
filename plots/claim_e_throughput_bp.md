@@ -10,32 +10,39 @@
 | Area | 100m x 100m |
 | Link range | 50m |
 | Packet size | 460 B |
-| Credits | 4 |
 | Global CI | 200 units (250 ms) |
 | PHY | 2M |
 | Loss model | Disabled |
 | Mobility | Disabled |
-| SimTime | 30s (data window: 25s) |
+| SimTime | 30s (data window: 27s) |
 | Seeds | 1-5 |
 
-## Results
+## Configs
 
-| Config | Throughput (kbps) | PDR (%) |
-|--------|------------------:|--------:|
-| Baseline (CI=250ms, no CIS) | 3.1 | 5.3 |
-| CIS only (CI=250ms) | 15.4 | 26.6 |
-| CIS + Highway (CI→30ms) | 102.9 | 30.0 |
-| CIS + Highway (CI→15ms) | 174.8 | 28.0 |
+| # | Name | Key flags | Credits |
+|---|------|-----------|---------|
+| 1 | CIS+Highway→30ms | `--biri-biri --postRouteCi=24` | 3 |
+| 2 | CIS+Highway→15ms | `--biri-biri --postRouteCi=12` | 2 |
+| 3 | CIS only | `--biri-biri --postRouteCi=0` | 1 |
+| 4 | Baseline | no --biri-biri, --postRouteCi=0 | 1 |
+
+## Results (mean over 5 seeds)
+
+| Config | Throughput (kbps) | PDR (%) | Avg Hops |
+|--------|------------------:|--------:|---------:|
+| CIS+Highway→30ms (cr=3) | 90.4 | 45.5 | 5.0 |
+| CIS+Highway→15ms (cr=2) | 117.6 | 43.5 | 5.0 |
+| CIS only (cr=1) | 11.9 | 98.4 | 5.0 |
+| Baseline (cr=1) | 9.3 | 79.5 | 5.0 |
 
 Video RTC target: 300 kbps.
 
 ## Analysis
 
-- **Baseline** fails almost completely (0% PDR on 4/5 seeds) because the 5-hop path with CI=250ms cannot drain relay buffers before retries expire due to scheduler contention from background connections.
-- **CIS pipeline** enables consistent delivery (~27% PDR) by eliminating CE scheduling conflicts on the route path, yielding 15.4 kbps.
-- **Highway CI→30ms** increases throughput 6.7x over CIS-only (102.9 kbps) by draining the path 8.3x faster, allowing the backpressure source to inject more frequently.
-- **Highway CI→15ms** reaches 174.8 kbps (11.3x over CIS-only) — the highest throughput but with high variance (one seed gets 0% PDR due to topology).
-- None reach the 300 kbps Video RTC target with credits=4 over 5 hops. Higher credits or fewer hops would be needed.
+- **Highway configs (1 & 2)** achieve 10-13x higher throughput than baseline by reducing path CI from 250ms to 30ms/15ms and allowing multiple credits in-flight. Aggressive pipelining causes relay congestion (PDR ~44%).
+- **CIS-only and Baseline** with credits=1 are throughput-limited by the high global CI (250ms): max theoretical = 460*8/250 = 14.7 kbps. Near-perfect PDR but cannot sustain video-rate traffic.
+- **Config 2 (15ms highway)** achieves highest raw throughput (117.6 kbps) with high variance — short-path seeds reach ~200+ kbps, long-path seeds collapse.
+- None reach the 300 kbps target on a 50-node random mesh with 5-hop average paths. Bottleneck is relay contention: each relay shares 4 connection slots among path and non-path neighbors.
 
 ## Plot
 
