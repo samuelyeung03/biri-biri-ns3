@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "../src/protocol/AodvRouting.h"
+#include "../src/mesh/BackpressureSource.h"
 
 using namespace ns3;
 
@@ -535,6 +536,9 @@ class DsrDataHeader : public Header
 // per-hop latency from ~CI/2 ≈ 15 ms to the CE round-trip ≈ 1 ms.
 static bool   g_biriBiri      = false;   // --biri-biri: enable CIS on route
 static bool   g_superframe    = false;   // --superframe: enable superframe scheduling
+static bool   g_saturate      = false;   // --saturate: credit-based backpressure source
+static uint32_t g_creditLimit = 6;       // --credits: queue credit limit
+static BackpressureSource g_bpSource;
 
 // One CisHop per directed hop (fromNode → toNode) on the active route.
 struct CisHop {
@@ -3547,6 +3551,12 @@ main(int argc, char* argv[])
     cmd.AddValue("srcIntervalMs",
                  "Source packet send interval in milliseconds (default 100 = 10 pkt/s).",
                  g_srcIntervalMs);
+    cmd.AddValue("saturate",
+                 "Enable credit-based backpressure saturating source.",
+                 g_saturate);
+    cmd.AddValue("credits",
+                 "Queue credit limit for saturating mode (default 6).",
+                 g_creditLimit);
     cmd.Parse(argc, argv);
     g_sourceInterval = MilliSeconds(static_cast<int64_t>(g_srcIntervalMs));
     g_debugVerbose = (debugLevel == "verbose");
@@ -3740,7 +3750,7 @@ main(int argc, char* argv[])
     {
         Config::SetDefault("ns3::BlePhy::EnableErrorModel", BooleanValue(false));
     }
-    Config::SetDefault("ns3::BlePhy::PhyMode", EnumValue(BlePhy::PHY_1M));
+    Config::SetDefault("ns3::BlePhy::PhyMode", EnumValue(BlePhy::PHY_2M));
     BleHelper bleHelper;
     g_bleDevices = bleHelper.Install(g_nodes);
 
@@ -3874,7 +3884,39 @@ main(int argc, char* argv[])
             }
         });
     }
-    Simulator::Schedule(Seconds(g_dataStartTime), &SourceTick);
+    if (g_saturate)
+    {
+        g_bpSource.credits  = g_creditLimit;
+        g_bpSource.pktSize  = g_packetSize;
+        g_bpSource.overhead = g_gattOverhead;
+        g_bpSource.ciUnits  = g_nbConnInterval;
+        g_bpSource.simTime  = g_simTime;
+        g_bpSource.getNextHop = []() -> uint32_t {
+            if (g_routingMode == RoutingMode::AOMDV) {
+                if (g_srcNode < g_aomdvTable.size() && g_aomdvTable[g_srcNode].count(g_dstNode))
+                    return g_aomdvTable[g_srcNode][g_dstNode][0].nextHop;
+            } else {
+                if (g_srcNode < g_aodvTable.size() && g_aodvTable[g_srcNode].count(g_dstNode)
+                    && g_aodvTable[g_srcNode][g_dstNode].valid)
+                    return g_aodvTable[g_srcNode][g_dstNode].nextHop;
+            }
+            return UINT32_MAX;
+        };
+        g_bpSource.getLinkManager = [](uint32_t nh) -> Ptr<BleLinkManager> {
+            Mac16Address nhAddr = Mac16Address::ConvertFrom(g_bleDevices.Get(nh)->GetAddress());
+            return GetBleDevice(g_srcNode)->GetBBManager()->GetLinkManager(nhAddr);
+        };
+        g_bpSource.sendPacket = [](uint32_t seq, Ptr<Packet> pkt, uint32_t srcTxUs) {
+            g_sduSentCount++;
+            g_sourceSeq = seq + 1;
+            SendSdu(g_srcNode, g_dstNode, seq, pkt, srcTxUs);
+        };
+        Simulator::Schedule(Seconds(g_dataStartTime), []() { g_bpSource.Start(); });
+    }
+    else
+    {
+        Simulator::Schedule(Seconds(g_dataStartTime), &SourceTick);
+    }
     Simulator::Schedule(Seconds(1.0), &PrintConnectionStats);
     Simulator::Schedule(Seconds(1.0), &PrintFloodStats);
     Simulator::Schedule(Seconds(1.0), &PrintBleStats);
