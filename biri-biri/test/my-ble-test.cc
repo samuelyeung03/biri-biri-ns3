@@ -3751,6 +3751,7 @@ main(int argc, char* argv[])
         Config::SetDefault("ns3::BlePhy::EnableErrorModel", BooleanValue(false));
     }
     Config::SetDefault("ns3::BlePhy::PhyMode", EnumValue(BlePhy::PHY_2M));
+    Config::SetDefault("ns3::BleNetDevice::Mtu", UintegerValue(543));
     BleHelper bleHelper;
     g_bleDevices = bleHelper.Install(g_nodes);
 
@@ -3889,7 +3890,7 @@ main(int argc, char* argv[])
         g_bpSource.credits  = g_creditLimit;
         g_bpSource.pktSize  = g_packetSize;
         g_bpSource.overhead = g_gattOverhead;
-        g_bpSource.ciUnits  = g_nbConnInterval;
+        g_bpSource.ciUnits  = (g_postRouteCiUnits > 0) ? g_postRouteCiUnits : g_nbConnInterval;
         g_bpSource.simTime  = g_simTime;
         g_bpSource.getNextHop = []() -> uint32_t {
             if (g_routingMode == RoutingMode::AOMDV) {
