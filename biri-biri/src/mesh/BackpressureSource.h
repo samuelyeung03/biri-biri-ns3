@@ -24,7 +24,9 @@
 class BackpressureSource
 {
 public:
-    uint32_t credits  = 6;
+    // credits should be <= PDUs_per_CE to avoid relay overflow
+    // At pathCI=7.5ms, txWindow=3.5ms, RT=1248us: PDUs/CE = 2
+    uint32_t credits  = 2;
     uint32_t pktSize  = 200;
     uint32_t overhead = 7;
     uint32_t ciUnits  = 80;

@@ -833,6 +833,12 @@ BleDiagEnabled ()
                continue;
              }
            bool enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
+           if (!enqOk)
+             {
+               // Drop oldest — fresh packets have priority for real-time
+               activeLinkManager->GetQueue ()->Dequeue ();
+               enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
+             }
            NS_LOG_DEBUG ("BB_TO_LM t=" << Simulator::Now ().GetSeconds ()
                << "s node=" << this->GetNetDevice()->GetNode()->GetId()
                << " dst=" << destAddr
