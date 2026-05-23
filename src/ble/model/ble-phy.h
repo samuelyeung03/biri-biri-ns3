@@ -193,6 +193,7 @@ public:
    */
   bool StartTx (Ptr<Packet> packet);
   void EndTx (Ptr<Packet> packet);
+  EventId& GetPendingEndTx () { return m_pendingEndTx; }
   /**
    *
    */
@@ -237,6 +238,7 @@ private:
  std::vector <Ptr<BleSpectrumSignalParameters> > m_params; 
             //all transmissions that are happening at the moment
  EventId m_events[40]; //current receiving events for sending
+ EventId m_pendingEndTx; //pending EndTx event (cancelled on preemption)
  double m_lastCheck; //last time check
  double m_equivalentNoiseTemperature; //noise temperature
  Ptr<SpectrumValue> m_receivingPower; //all the power at the receiving antenna

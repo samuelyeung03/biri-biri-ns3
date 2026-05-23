@@ -314,7 +314,7 @@ BleDiagEnabled ()
 				txParams->SetChannel(m_channelIndex);
                 NS_ASSERT(m_channel != nullptr);
 				m_channel->StartTx (txParams);
-				Simulator::Schedule(txParams->duration,
+				m_pendingEndTx = Simulator::Schedule(txParams->duration,
                     &BlePhy::EndTx,this,packet->Copy());
                 NS_LOG_INFO ("EndTx event scheduled in: " << txParams->duration);
 				return true;
@@ -363,46 +363,34 @@ BleDiagEnabled ()
 			// For SLAVE role: always promote — a slave has exactly one master
 			// and must catch the master's TX that arrives during RX setup.
 			bool rxReady = (this->GetState() == BlePhy::State::RX_BUSY);
-			if (!rxReady && this->GetState() == BlePhy::State::RX)
+			if (!rxReady
+			    && (this->GetState() == BlePhy::State::RX
+			        || this->GetState() == BlePhy::State::IDLE))
 			{
-			  Ptr<BleLinkManager> activeLm =
-			      this->GetBBManager()->GetActiveLinkManager();
-			  if (activeLm != nullptr
-			      && activeLm->GetAssociatedLink() != nullptr)
+			  Ptr<BleSpectrumSignalParameters> sfBle =
+			      DynamicCast<BleSpectrumSignalParameters>(params);
+			  if (sfBle != nullptr)
 			  {
-			    bool promote = false;
-			    if (activeLm->GetExpectedRole() == BleLinkManager::SLAVE_ROLE)
+			    BleMacHeader bmhPeek;
+			    sfBle->packet->PeekHeader(bmhPeek);
+			    Mac16Address myAddr = this->GetBBManager()->GetNetDevice()->GetAddress16();
+			    // Only accept packets addressed to this node.
+			    if (bmhPeek.GetDestAddr() == myAddr
+			        || bmhPeek.GetDestAddr() == Mac16Address("FF:FF"))
 			    {
-			      // Slave: always capture, can only hear its own master.
-			      promote = true;
-			    }
-			    else if (activeLm->GetExpectedRole() == BleLinkManager::MASTER_ROLE)
-			    {
-			      // Master: only capture frames from the active CE's peer.
-			      Ptr<BleSpectrumSignalParameters> sfBle =
-			          DynamicCast<BleSpectrumSignalParameters>(params);
-			      if (sfBle != nullptr)
+			      bool promote = false;
+			      // Check if ANY link on this node has the source as peer.
+			      // This handles the case where the slave's window was skipped
+			      // (active LM points to a different link or is null).
+			      if (this->GetBBManager()->LinkExists(bmhPeek.GetSrcAddr()))
 			      {
-			        BleMacHeader bmhPeek;
-			        sfBle->packet->PeekHeader(bmhPeek);
-			        for (auto peerBbm :
-			                 activeLm->GetAssociatedLink()->GetLinkedDevices())
-			        {
-			          if (peerBbm && peerBbm->GetNetDevice()
-			              && peerBbm->GetNetDevice()->GetAddress16()
-			                     == bmhPeek.GetSrcAddr())
-			          {
-			            promote = true;
-			            break;
-			          }
-			        }
+			        promote = true;
 			      }
-			    }
-			    if (promote)
-			    {
-			      // Promote to RX_BUSY so the incoming preamble is captured.
-			      this->ChangeState(BlePhy::State::RX_BUSY);
-			      rxReady = true;
+			      if (promote)
+			      {
+			        m_currentState = RX_BUSY;
+			        rxReady = true;
+			      }
 			    }
 			  }
 			}

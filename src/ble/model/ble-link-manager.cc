@@ -1335,6 +1335,8 @@ namespace ns3 {
      {
        if (m_endOfCurrentWindow.IsPending ())
          m_endOfCurrentWindow.Cancel ();
+       if (this->GetBBManager()->GetPhy()->GetPendingEndTx().IsPending())
+         this->GetBBManager()->GetPhy()->GetPendingEndTx().Cancel();
        this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
        this->GetBBManager()->SetActiveLinkManager(0);
      }
