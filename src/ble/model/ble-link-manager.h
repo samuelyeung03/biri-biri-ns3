@@ -109,8 +109,8 @@ namespace ns3 {
       void SetConnSlaveLatency (uint16_t connSlaveLatency);
       void SetConnSupervisionTimeout (Time connSupervisionTimeout);
 
-      // CIS support: cancel any pending window timer and start a CE immediately.
-      // Used by the --biri-biri CIS path upgrade to trigger on-demand forwarding.
+      // Priority path support: cancel any pending window timer and start a CE immediately.
+      // Used by the --biri-biri path upgrade to trigger on-demand forwarding.
       void TriggerWindowNow ();
 
       // PHY update procedure (BLE 5.x Vol 6, Part B §5.1.10).
@@ -126,18 +126,17 @@ namespace ns3 {
       // Uses BleBBManager::UpdateSingleLinkCI to find a free slot.
       void UpdateSingleConnInterval (Time newInterval);
 
-      // CIS support: cancel the pending CE timer and reschedule it to fire at
+      // Priority path support: cancel the pending CE timer and reschedule it to fire at
       // an exact absolute simulation time.  Used after a triggered-early CE to
       // snap the link back to its original slot offset so it does not drift
       // into another peer's CE window.
       void RescheduleAbsolute (Time absoluteTime);
 
-      // CIG-managed flag: when true, PrepareNextTransmitWindow is suppressed so
-      // the LM does not self-reschedule.  Only the CigScheduler in BleBBManager
-      // drives the next firing.  This prevents ghost GATT-style timers from
-      // accumulating and causing supervision-miss cascades.
-      void SetCigManaged (bool v) { m_cigManaged = v; }
-      bool IsCigManaged  ()       { return m_cigManaged; }
+      // Path-managed flag: when true, PrepareNextTransmitWindow is suppressed so
+      // the LM does not self-reschedule.  Only the PathScheduler in BleBBManager
+      // drives the next firing.
+      void SetPathManaged (bool v) { m_pathManaged = v; }
+      bool IsPathManaged  ()       { return m_pathManaged; }
 
       // Superframe gating: when true, PrepareNextTransmitWindow is suppressed.
       // Only the superframe scheduler in BleBBManager drives this LM's firing.
@@ -149,7 +148,7 @@ namespace ns3 {
       void SetTxCompleteCallback (ns3::Callback<void, Ptr<BleLinkManager>> cb)
       { m_txCompleteCb = cb; }
 
-      // CIS pipeline: cancel the pending CE timer, re-anchor the transmit-window
+      // Priority path pipeline: cancel the pending CE timer, re-anchor the transmit-window
       // offset to newOffset, and schedule the next window using offset-based
       // timing (i.e. fire at now + 1250µs + newOffset).  After that first window
       // the LM reverts to CI-based scheduling so subsequent windows fire every
@@ -285,7 +284,7 @@ namespace ns3 {
       // set to false by the SetLastTimeConnectionEstablished()
       // function, set to true by SetLastTransmitWindowTime ()
       bool m_firstTransmitWindowDone;
-      bool m_cigManaged = false;    // true ⇒ PrepareNextTransmitWindow is a no-op
+      bool m_pathManaged = false;    // true ⇒ PrepareNextTransmitWindow is a no-op
       bool m_superframeManaged = false; // true ⇒ driven by superframe scheduler
       Callback<void, Ptr<BleLinkManager>> m_txCompleteCb;
 

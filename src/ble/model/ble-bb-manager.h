@@ -123,7 +123,7 @@ namespace ns3 {
       Time ComputeStaggerOffset (Ptr<BleLinkManager> triggerLm, Time newCi);
 
       // Sets pending CI updates on all other master LMs on this node with
-      // staggered offsets (slots 1, 2, …).  CIG-managed and slave LMs skipped.
+      // staggered offsets (slots 1, 2, …).  Path-managed and slave LMs skipped.
       // No slave LMs are rescheduled — synchronisation happens via the Instant.
       void CoordinateConnIntervalUpdate (Ptr<BleLinkManager> triggerLm,
                                          Time newCi,
@@ -163,37 +163,33 @@ namespace ns3 {
       Ptr<BleLinkManager> GetActiveLinkManager();
 
       // ---------------------------------------------------------------
-      // CIG scheduler — models BLE CIS by running a dedicated periodic
-      // timer on ISO_Interval that is completely independent of all GATT
-      // m_nextWindow timers.  The timer fires StartTransmitWindow on the
-      // registered CIS LM; if the radio is busy it retries as soon as the
-      // current CE ends (EndTransmitWindow clears m_activeLinkManager to
-      // nullptr, which is the hook we poll).  GATT timers are never
-      // touched.
+      // Path scheduler — priority ACL scheduling that runs a dedicated
+      // periodic timer independent of all background m_nextWindow timers.
+      // The timer fires StartTransmitWindow on the registered path LM;
+      // if the radio is busy it preempts or retries.
       // ---------------------------------------------------------------
 
-      // Register the LM pair for this hop and start the CIG on anchorTime.
+      // Register the LM pair for this hop and start the path scheduler.
       // anchorTime is the absolute time of the first sub-event; subsequent
       // fires occur every isoInterval.
-      void StartCig (Ptr<BleLinkManager> masterLm,
-                     Ptr<BleLinkManager> slaveLm,
-                     Time anchorTime,
-                     Time isoInterval);
+      void StartPathScheduler (Ptr<BleLinkManager> masterLm,
+                               Ptr<BleLinkManager> slaveLm,
+                               Time anchorTime,
+                               Time isoInterval);
 
-      // Stop and discard the CIG for this node (called on path teardown).
-      void StopCig ();
+      // Stop and discard the path scheduler for this node.
+      void StopPathScheduler ();
 
-      bool HasCig () const { return m_cigActive; }
+      bool HasPathScheduler () const { return m_pathActive; }
 
-      // Number of times CigFire found the radio busy and had to defer.
-      // Useful for diagnosing background-GATT phase collisions with CIS.
-      uint32_t GetCigBusyMissCount () const { return m_cigBusyMissCount; }
+      // Number of times PathCeFire found the radio busy and had to defer.
+      uint32_t GetPathBusyMissCount () const { return m_pathBusyMissCount; }
 
       // ---------------------------------------------------------------
       // Superframe scheduler — time-partitions the radio into a
       // maintenance window (non-path links, 1 CE each) followed by a
       // data window (path links at fast CI with pipeline stagger).
-      // Mutually exclusive with CIG mode.
+      // Mutually exclusive with path scheduler mode.
       // ---------------------------------------------------------------
 
       struct SfPathLink {
@@ -218,29 +214,29 @@ namespace ns3 {
       uint32_t GetSfMaintCeCount () const { return m_sfMaintCeCount; }
 
     private:
-      // CIG state — supports multiple link pairs per BBM (relay nodes)
-      struct CigEntry {
+      // Path scheduler state — supports multiple link pairs per BBM (relay nodes)
+      struct PathCeEntry {
         Ptr<BleLinkManager> masterLm;
         Ptr<BleLinkManager> slaveLm;
         Time                isoInterval;
         EventId             timer;
         EventId             retry;
       };
-      bool                    m_cigActive    = false;
-      std::vector<CigEntry>   m_cigEntries;
-      uint32_t                m_cigBusyMissCount = 0;
+      bool                      m_pathActive    = false;
+      std::vector<PathCeEntry>  m_pathEntries;
+      uint32_t                  m_pathBusyMissCount = 0;
 
-      // Legacy single-CIG members kept for API compat
-      Ptr<BleLinkManager> m_cigMasterLm;
-      Ptr<BleLinkManager> m_cigSlaveLm;
-      Time                m_cigIsoInterval;
-      EventId             m_cigTimer;
-      EventId             m_cigRetry;
+      // Legacy single-path members kept for API compat
+      Ptr<BleLinkManager> m_pathMasterLm;
+      Ptr<BleLinkManager> m_pathSlaveLm;
+      Time                m_pathIsoInterval;
+      EventId             m_pathTimer;
+      EventId             m_pathRetry;
 
-      void CigFire ();
-      void CigRetry ();
-      void CigFireEntry (size_t idx);
-      void CigRetryEntry (size_t idx);
+      void PathCeFire ();
+      void PathCeRetry ();
+      void PathCeFireEntry (size_t idx);
+      void PathCeRetryEntry (size_t idx);
 
       // ── Superframe state ──────────────────────────────────────────────
       bool m_sfActive = false;

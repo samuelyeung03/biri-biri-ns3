@@ -1898,7 +1898,7 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
                       << " anchor=" << hopAnchorOffset.GetMicroSeconds() << "us"
                       << std::endl;
         }
-        masterBbm->StartCig(masterLm, slaveLm, anchorTime, isoInterval);
+        masterBbm->StartPathScheduler(masterLm, slaveLm, anchorTime, isoInterval);
 
         // CIS sub-event window = pathCI / 2 - guard (each relay has upstream + downstream)
         masterLm->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
@@ -4056,18 +4056,18 @@ main(int argc, char* argv[])
         std::cout << "  BLE rxErr     : " << totalRxErr << std::endl;
         std::cout << "  App relay-drops: " << totalRelayDrop << std::endl;
         if (g_biriBiri) {
-            uint32_t cigActive    = 0;
-            uint32_t cigBusyMiss  = 0;
+            uint32_t pathActive    = 0;
+            uint32_t pathBusyMiss  = 0;
             for (auto& kv : g_cisPath) {
-                if (kv.second.cigBbm && kv.second.cigBbm->HasCig()) {
-                    cigActive++;
-                    cigBusyMiss += kv.second.cigBbm->GetCigBusyMissCount();
+                if (kv.second.cigBbm && kv.second.cigBbm->HasPathScheduler()) {
+                    pathActive++;
+                    pathBusyMiss += kv.second.cigBbm->GetPathBusyMissCount();
                 }
             }
-            std::cout << "  CIS path hops : " << g_cisPath.size() << std::endl;
-            std::cout << "  CIG active    : " << cigActive << " hops" << std::endl;
-            std::cout << "  CIG busy-miss : " << cigBusyMiss
-                      << " events (radio busy at ISO anchor)" << std::endl;
+            std::cout << "  Path hops     : " << g_cisPath.size() << std::endl;
+            std::cout << "  Path active   : " << pathActive << " hops" << std::endl;
+            std::cout << "  Path CE busy-miss: " << pathBusyMiss
+                      << " events (radio busy at anchor)" << std::endl;
             if (g_cisBgCiMult > 0.0)
                 std::cout << "  CIS bg-slowed : " << g_cisSlowedLinks.size()
                           << " links  CI=" << g_cisBgPrimeSlots
