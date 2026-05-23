@@ -717,6 +717,13 @@ BleDiagEnabled ()
       auto& e = m_cigEntries[idx];
       e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
 
+      // Flush pending packets from the NetDevice queue into LM queues on both
+      // master and slave sides.  This resolves an event-ordering race where
+      // SendFrom's ScheduleNow(TryAgain) hasn't run yet at the time the CIG
+      // fires, leaving the LM queue empty even though packets are waiting.
+      HandlePacket ();
+      e.slaveLm->GetBBManager ()->HandlePacket ();
+
       // Preempt any active CE on master side so this CIG fire can proceed.
       Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
       if (masterActive != nullptr) {
@@ -792,7 +799,7 @@ BleDiagEnabled ()
          Ptr<QueueItem> item = this->GetNetDevice()->GetQueue()->Dequeue ();
          NS_ASSERT (item);
          Ptr<Packet> packet = item->GetPacket ();
-        
+
          // Check dest address in header and get a link to the address
          BleMacHeader macheader;
          packet->PeekHeader(macheader);
@@ -893,6 +900,7 @@ BleDiagEnabled ()
              NS_LOG_UNCOND ("BLE_DIAG BB_TO_LM t=" << Simulator::Now ().GetSeconds ()
                << " node=" << this->GetNetDevice ()->GetNode ()->GetId ()
                << " dst=" << destAddr
+               << " cigManaged=" << activeLinkManager->IsCigManaged ()
                << " lmQueue=" << activeLinkManager->GetQueue ()->GetCurrentSize ());
            }
 
