@@ -42,6 +42,8 @@
 #include <ns3/backoff.h>
 
 #include <ns3/constants.h>
+#include <unordered_map>
+#include <vector>
 
 
 namespace ns3 {
@@ -251,7 +253,15 @@ protected:
   //<! the link manager associated to this device.
   Ptr<BleHciController> m_hciController; //!< HCI controller (optional)
   Callback<void, Ptr<Packet>, Mac16Address> m_hciAclReceivedCallback;
-	
+
+  // L2CAP fragment reassembly buffer keyed by (src_addr_str + fragId)
+  struct FragBuf {
+    uint8_t total;
+    uint8_t received;
+    std::vector<Ptr<Packet>> fragments;
+  };
+  std::unordered_map<uint32_t, FragBuf> m_fragBufs;
+
 
 };
 

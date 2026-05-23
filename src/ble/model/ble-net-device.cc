@@ -660,6 +660,52 @@ BleDiagEnabled ()
                 NS_ASSERT(packet != nullptr);
 				m_macRxTrace(packet);
                 NS_ASSERT(packet_copy != nullptr);
+
+                // Fragment reassembly
+                if (protocol & BLE_FRAG_PROTO_BIT)
+                {
+                    uint16_t origProto = protocol & ~BLE_FRAG_PROTO_BIT;
+                    Ptr<Packet> fragPkt = ConstCast<Packet> (packet_copy);
+                    uint8_t fragHdr[BLE_FRAG_HDR_SIZE];
+                    fragPkt->CopyData (fragHdr, BLE_FRAG_HDR_SIZE);
+                    fragPkt->RemoveAtStart (BLE_FRAG_HDR_SIZE);
+                    uint8_t fragId = fragHdr[0];
+                    uint8_t fragIdx = fragHdr[1];
+                    uint8_t fragTotal = fragHdr[2];
+
+                    uint8_t addrBuf[2];
+                    header.GetSrcAddr ().CopyTo (addrBuf);
+                    uint32_t key = (uint32_t(addrBuf[0]) << 16) | (uint32_t(addrBuf[1]) << 8) | fragId;
+
+                    auto& buf = m_fragBufs[key];
+                    if (buf.fragments.empty ())
+                    {
+                        buf.total = fragTotal;
+                        buf.received = 0;
+                        buf.fragments.resize (fragTotal);
+                    }
+                    if (!buf.fragments[fragIdx])
+                    {
+                        buf.fragments[fragIdx] = fragPkt->Copy ();
+                        buf.received++;
+                    }
+
+                    if (buf.received < buf.total)
+                    {
+                        Simulator::ScheduleNow(&BleBBManager::TryAgain,
+                            this->GetBBManager());
+                        return;
+                    }
+
+                    Ptr<Packet> reassembled = Create<Packet> ();
+                    for (uint8_t i = 0; i < buf.total; ++i)
+                        reassembled->AddAtEnd (buf.fragments[i]);
+                    m_fragBufs.erase (key);
+
+                    packet_copy = reassembled;
+                    protocol = origProto;
+                }
+
 								if (BleDiagEnabled ())
 								{
 									NS_LOG_UNCOND ("BLE_DIAG ND_UPCALL t=" << Simulator::Now ().GetSeconds ()

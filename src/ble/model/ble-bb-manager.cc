@@ -832,18 +832,62 @@ BleDiagEnabled ()
                              << " — dropping packet");
                continue;
              }
-           bool enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
-           if (!enqOk)
+
+           uint32_t pduPayload = packet->GetSize ();
+           if (pduPayload > MAX_PDU_PAYLOAD)
              {
-               // Drop oldest — fresh packets have priority for real-time
-               activeLinkManager->GetQueue ()->Dequeue ();
-               enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
+               // L2CAP fragmentation: split into spec-compliant PDUs
+               BleMacHeader macHdr;
+               packet->RemoveHeader (macHdr);
+               uint32_t dataSize = packet->GetSize ();
+               uint8_t nFrags = static_cast<uint8_t> ((dataSize + MAX_FRAG_DATA - 1) / MAX_FRAG_DATA);
+               uint8_t fragId = m_nextFragId++;
+
+               for (uint8_t i = 0; i < nFrags; ++i)
+                 {
+                   uint32_t offset = i * MAX_FRAG_DATA;
+                   uint32_t chunkLen = std::min ((uint32_t)MAX_FRAG_DATA, dataSize - offset);
+                   Ptr<Packet> frag = packet->CreateFragment (offset, chunkLen);
+
+                   // Prepend 3-byte fragment header
+                   uint8_t fragHdr[BLE_FRAG_HDR_SIZE] = {fragId, i, nFrags};
+                   Ptr<Packet> fragPkt = Create<Packet> (fragHdr, BLE_FRAG_HDR_SIZE);
+                   fragPkt->AddAtEnd (frag);
+
+                   // Re-add MAC header with fragment bit set in protocol
+                   BleMacHeader fmh;
+                   fmh.SetSrcAddr (macHdr.GetSrcAddr ());
+                   fmh.SetDestAddr (macHdr.GetDestAddr ());
+                   fmh.SetProtocol (macHdr.GetProtocol () | BLE_FRAG_PROTO_BIT);
+                   fragPkt->AddHeader (fmh);
+
+                   Ptr<QueueItem> fragItem = Create<QueueItem> (fragPkt);
+                   bool ok = activeLinkManager->GetQueue ()->Enqueue (fragItem);
+                   if (!ok)
+                     {
+                       activeLinkManager->GetQueue ()->Dequeue ();
+                       activeLinkManager->GetQueue ()->Enqueue (fragItem);
+                     }
+                 }
+               NS_LOG_DEBUG ("BB_FRAG t=" << Simulator::Now ().GetSeconds ()
+                   << "s node=" << this->GetNetDevice()->GetNode()->GetId()
+                   << " dst=" << destAddr
+                   << " frags=" << (int)nFrags);
+             }
+           else
+             {
+               bool enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
+               if (!enqOk)
+                 {
+                   activeLinkManager->GetQueue ()->Dequeue ();
+                   enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
+                 }
              }
            NS_LOG_DEBUG ("BB_TO_LM t=" << Simulator::Now ().GetSeconds ()
                << "s node=" << this->GetNetDevice()->GetNode()->GetId()
                << " dst=" << destAddr
                << " cigManaged=" << activeLinkManager->IsCigManaged ()
-               << " enqOk=" << enqOk);
+               << " lmQueue=" << activeLinkManager->GetQueue ()->GetCurrentSize ());
            if (BleDiagEnabled ())
            {
              NS_LOG_UNCOND ("BLE_DIAG BB_TO_LM t=" << Simulator::Now ().GetSeconds ()
@@ -851,7 +895,7 @@ BleDiagEnabled ()
                << " dst=" << destAddr
                << " lmQueue=" << activeLinkManager->GetQueue ()->GetCurrentSize ());
            }
-           
+
          }
        } // Queue was not empty
        NS_LOG_INFO( "Queue is empty");

@@ -278,6 +278,8 @@ namespace ns3 {
       // Slot scheduler — one per device, created in constructor.
       Ptr<BleScheduler> m_scheduler;
 
+      uint8_t m_nextFragId = 0; // rolling fragment ID for L2CAP fragmentation
+
       // Tracks which slot was assigned to each LM so it can be released on drop.
       struct SlotRecord { uint32_t ciUnits; uint32_t slotOffset; };
       std::unordered_map<BleLinkManager*, SlotRecord> m_slotMap;
