@@ -717,14 +717,14 @@ BleDiagEnabled ()
       auto& e = m_cigEntries[idx];
       e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
 
-      // Preempt non-CIG CEs on master side (CIS has priority over ACL).
+      // Preempt any active CE on master side so this CIG fire can proceed.
       Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
-      if (masterActive != nullptr && !masterActive->IsCigManaged ()) {
+      if (masterActive != nullptr) {
         masterActive->ForceEndTransmitWindow ();
       }
-      // Preempt non-CIG CEs on slave side.
+      // Preempt any active CE on slave side.
       Ptr<BleLinkManager> slaveActive = e.slaveLm->GetBBManager()->GetActiveLinkManager ();
-      if (slaveActive != nullptr && !slaveActive->IsCigManaged ()) {
+      if (slaveActive != nullptr) {
         slaveActive->ForceEndTransmitWindow ();
       }
 

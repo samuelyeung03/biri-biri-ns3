@@ -1093,6 +1093,14 @@ namespace ns3 {
              &BleLinkManager::EndTransmitWindow, this);
          this->GetBBManager()->GetLinkController()->PrepareForReception(this);
        }
+       else if (m_cigManaged && GetMyLastMD())
+       {
+          // CIG slave sent with MD=1: wait for master's ACK to send next PDU
+          if (m_endOfCurrentWindow.IsPending()) m_endOfCurrentWindow.Cancel();
+          m_endOfCurrentWindow = Simulator::Schedule(MicroSeconds(1500),
+              &BleLinkManager::EndTransmitWindow, this);
+          this->GetBBManager()->GetLinkController()->PrepareForReception(this);
+       }
        else
        {
           this->GetBBManager()->SetActiveLinkManager(0);

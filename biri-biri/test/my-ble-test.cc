@@ -1838,6 +1838,7 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
     // Place CIS sub-event within the path CI.  When postRouteCi is active,
     // path links are dedicated so we place at a small guard offset.
     uint64_t ciUs = ciUnits * 1250ULL;
+    uint64_t cisWindowUs = ciUs / 2 - 250;
     uint64_t subOffsetUs = static_cast<uint64_t>(g_txWindowMs * 1000) + 250;
     if (subOffsetUs > ciUs / 2) subOffsetUs = 250;
     Time subOffset = MicroSeconds(subOffsetUs);
@@ -1845,8 +1846,8 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
     // Spread hops evenly across the ISO_Interval so the pipeline fits in one CI.
     uint64_t numHops = path.size() - 1;
     uint64_t hopSpacingUs = (numHops > 1) ? (ciUs / numHops) : ciUs;
-    // Clamp to at least txWindow + guard so consecutive hops don't overlap.
-    uint64_t minSpacing = static_cast<uint64_t>(g_txWindowMs * 1000) + 250;
+    // Clamp to at least cisWindow + guard so consecutive hops don't overlap.
+    uint64_t minSpacing = cisWindowUs + 250;
     if (hopSpacingUs < minSpacing) hopSpacingUs = minSpacing;
     const Time hopSpacing = MicroSeconds(hopSpacingUs);
 
@@ -1898,6 +1899,10 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
                       << std::endl;
         }
         masterBbm->StartCig(masterLm, slaveLm, anchorTime, isoInterval);
+
+        // CIS sub-event window = pathCI / 2 - guard (each relay has upstream + downstream)
+        masterLm->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
+        slaveLm->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
 
         g_cisPath[hkey] = CisHop{masterLm, slaveLm, masterBbm, hopAnchorOffset};
     }
