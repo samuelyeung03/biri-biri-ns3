@@ -1,0 +1,148 @@
+=== Config1 seed=1 ===
+  node=32 -> nextHop=41 hops=3 connected=1
+  node=34 -> nextHop=49 hops=1 connected=1
+  node=38 -> nextHop=40 hops=4 connected=1
+  node=39 -> nextHop=47 hops=3 connected=1
+  node=40 -> nextHop=41 hops=3 connected=1
+  node=41 -> nextHop=34 hops=2 connected=1
+  node=42 -> nextHop=34 hops=2 connected=1
+  node=44 -> nextHop=41 hops=3 connected=1
+  node=45 -> nextHop=34 hops=2 connected=1
+  node=46 -> nextHop=4 hops=3 connected=1
+  node=47 -> nextHop=34 hops=2 connected=1
+  node=48 -> nextHop=22 hops=4 connected=1
+Route chain from src=0 to dst=49: 0 -> 8 -> 3 -> 46 -> 4 -> 30 -> 49 [reaches-dst]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30s
+  Pkts sent     : 1688
+  Pkts delivered: 41
+  PDR           : 2.4%
+  Avg OWD       : 2955.8 ms
+  Avg hops      : 5.0
+  OWD breakdown : service=62.5 ms + conn-wait(est)=2893.3 ms
+  Per-hop delay : avg=12.5 ms  min=12.5 ms
+  BLE txWinSkip : 23074
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+==================
+---
+=== Config1 seed=2 ===
+  node=37 -> nextHop=33 hops=4 connected=1
+  node=38 -> nextHop=14 hops=5 connected=1
+  node=39 -> nextHop=23 hops=2 connected=1
+  node=40 -> nextHop=14 hops=5 connected=1
+  node=41 -> nextHop=43 hops=6 connected=1
+  node=42 -> nextHop=20 hops=4 connected=1
+  node=43 -> nextHop=19 hops=5 connected=1
+  node=44 -> nextHop=22 hops=5 connected=1
+  node=45 -> nextHop=44 hops=6 connected=1
+  node=46 -> nextHop=48 hops=6 connected=1
+  node=47 -> nextHop=42 hops=5 connected=1
+  node=48 -> nextHop=37 hops=5 connected=1
+Route chain from src=0 to dst=49: 0 -> 12 -> 13 -> 8 -> 49 [reaches-dst]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30s
+  Pkts sent     : 2858
+  Pkts delivered: 83
+  PDR           : 2.9%
+  Avg OWD       : 2650.9 ms
+  Avg hops      : 3.0
+  OWD breakdown : service=2650.9 ms + conn-wait(est)=0.0 ms
+  Per-hop delay : avg=1382.7 ms  min=1020.2 ms
+  BLE txWinSkip : 20771
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+==================
+---
+=== Config1 seed=3 ===
+  node=38 -> nextHop=19 hops=5 connected=1
+  node=39 -> nextHop=19 hops=5 connected=1
+  node=40 -> nextHop=17 hops=3 connected=1
+  node=41 -> nextHop=33 hops=5 connected=1
+  node=42 -> nextHop=31 hops=5 connected=1
+  node=43 -> nextHop=13 hops=3 connected=1
+  node=44 -> nextHop=29 hops=2 connected=1
+  node=45 -> nextHop=19 hops=5 connected=1
+  node=46 -> nextHop=29 hops=2 connected=1
+  node=47 -> nextHop=40 hops=4 connected=1
+  node=48 -> nextHop=31 hops=5 connected=1
+  node=49 -> nextHop=37 hops=3 connected=1
+Route chain from src=0 to dst=49: 0 -> 8 -> 6 -> 9 -> 49 [reaches-dst]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30s
+  Pkts sent     : 2858
+  Pkts delivered: 1528
+  PDR           : 53.5%
+  Avg OWD       : 893.4 ms
+  Avg hops      : 3.0
+  OWD breakdown : service=7.5 ms + conn-wait(est)=885.9 ms
+  Per-hop delay : avg=2.5 ms  min=2.5 ms
+  BLE txWinSkip : 18543
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+==================
+---
+=== Config1 seed=4 ===
+[config] routing=AODV
+[config] simTime=30 routing=AODV RngSeed=1 RngRun=4 speedMin=1 speedMax=5 relayMove=1 relayPause_s=0 relayStepMs=100 relayWaypointMs=1000 nNodes=50 area=100 linkRange=50 maxPeers=6 ttl=6 dstRelay=0 connInterval_ms=17.5 srcInterval_ms=100 packetSize=200 headerSize=26 totalPktSz=226 ble_bitrate_Mbps=4 tx_time_us_approx=468 txWindow_ms=3 dataStartTime_s=3 BLE_MTU=255
+BLE links created total=146
+Route snapshot to dst=49:
+Route chain from src=0 to dst=49: 0 [no-route]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30s
+  Pkts sent     : 0
+  Pkts delivered: 0
+  PDR           : 0.0%
+  BLE txWinSkip : 14713
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+==================
+---
+=== Config1 seed=5 ===
+  node=31 -> nextHop=40 hops=3 connected=1
+  node=34 -> nextHop=24 hops=5 connected=1
+  node=35 -> nextHop=31 hops=4 connected=1
+  node=36 -> nextHop=49 hops=1 connected=1
+  node=37 -> nextHop=31 hops=4 connected=1
+  node=38 -> nextHop=15 hops=4 connected=1
+  node=40 -> nextHop=18 hops=2 connected=1
+  node=41 -> nextHop=19 hops=4 connected=1
+  node=43 -> nextHop=49 hops=1 connected=1
+  node=44 -> nextHop=40 hops=3 connected=1
+  node=45 -> nextHop=43 hops=2 connected=1
+  node=46 -> nextHop=43 hops=2 connected=1
+Route chain from src=0 to dst=49: 0 -> 9 -> 2 -> 10 -> 4 -> 49 [reaches-dst]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30s
+  Pkts sent     : 2858
+  Pkts delivered: 1528
+  PDR           : 53.5%
+  Avg OWD       : 915.9 ms
+  Avg hops      : 4.0
+  OWD breakdown : service=58.9 ms + conn-wait(est)=857.0 ms
+  Per-hop delay : avg=14.7 ms  min=14.7 ms
+  BLE txWinSkip : 20750
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+==================
+---

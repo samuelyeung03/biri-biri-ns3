@@ -1,0 +1,152 @@
+=== Config3 seed=1 ===
+  node=2 -> nextHop=30 hops=2 connected=1
+  node=3 -> nextHop=2 hops=3 connected=1
+  node=8 -> nextHop=3 hops=4 connected=1
+  node=17 -> nextHop=34 hops=2 connected=1
+  node=25 -> nextHop=28 hops=4 connected=1
+  node=28 -> nextHop=17 hops=3 connected=1
+  node=30 -> nextHop=49 hops=1 connected=1
+  node=34 -> nextHop=49 hops=1 connected=1
+Route chain from src=0 to dst=49: 0 -> 25 -> 28 -> 17 -> 34 -> 49 [reaches-dst]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30.000s
+  Pkts sent     : 6421
+  Pkts delivered: 5564
+  PDR           : 86.7%
+  Avg OWD       : 390.3 ms
+  Avg hops      : 4.0
+  OWD breakdown : service=15.0 ms + conn-wait(est)=375.3 ms
+  Per-hop delay : avg=328.0 ms  min=3.8 ms
+  BLE txWinSkip : 3193
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+  CIS path hops : 5
+  CIG active    : 5 hops
+  CIG busy-miss : 0 events (radio busy at ISO anchor)
+  CIS bg-slowed : 20 links  CI=401slots (501.250 ms)  target was 500.000 ms
+==================
+---
+=== Config3 seed=2 ===
+  node=10 -> nextHop=49 hops=1 connected=1
+  node=13 -> nextHop=8 hops=2 connected=1
+  node=23 -> nextHop=49 hops=1 connected=1
+  node=24 -> nextHop=26 hops=3 connected=1
+  node=26 -> nextHop=23 hops=2 connected=1
+  node=41 -> nextHop=43 hops=5 connected=1
+  node=43 -> nextHop=24 hops=4 connected=1
+  node=45 -> nextHop=41 hops=6 connected=1
+Route chain from src=0 to dst=49: 0 -> 3 -> 13 -> 8 -> 49 [reaches-dst]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30.000s
+  Pkts sent     : 4941
+  Pkts delivered: 4928
+  PDR           : 99.7%
+  Avg OWD       : 25.4 ms
+  Avg hops      : 3.0
+  OWD breakdown : service=10.4 ms + conn-wait(est)=15.0 ms
+  Per-hop delay : avg=5.7 ms  min=3.5 ms
+  BLE txWinSkip : 3097
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+  CIS path hops : 4
+  CIG active    : 4 hops
+  CIG busy-miss : 0 events (radio busy at ISO anchor)
+  CIS bg-slowed : 19 links  CI=401slots (501.250 ms)  target was 500.000 ms
+==================
+---
+=== Config3 seed=3 ===
+  node=25 -> nextHop=22 hops=6 connected=1
+  node=26 -> nextHop=24 hops=2 connected=1
+  node=29 -> nextHop=49 hops=1 connected=1
+  node=32 -> nextHop=43 hops=4 connected=1
+  node=36 -> nextHop=49 hops=1 connected=1
+  node=37 -> nextHop=49 hops=1 connected=1
+  node=43 -> nextHop=13 hops=3 connected=1
+  node=46 -> nextHop=29 hops=2 connected=1
+Route chain from src=0 to dst=49: 0 -> 10 -> 1 -> 23 -> 26 -> 24 -> 49 [reaches-dst]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30.000s
+  Pkts sent     : 6576
+  Pkts delivered: 5159
+  PDR           : 78.5%
+  Avg OWD       : 450.4 ms
+  Avg hops      : 5.0
+  OWD breakdown : service=17.4 ms + conn-wait(est)=433.0 ms
+  Per-hop delay : avg=355.2 ms  min=3.5 ms
+  BLE txWinSkip : 3470
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+  CIS path hops : 6
+  CIG active    : 6 hops
+  CIG busy-miss : 0 events (radio busy at ISO anchor)
+  CIS bg-slowed : 26 links  CI=401slots (501.250 ms)  target was 500.000 ms
+==================
+---
+=== Config3 seed=4 ===
+[config] routing=AODV
+[config] simTime=30 routing=AODV RngSeed=1 RngRun=4 speedMin=1 speedMax=5 relayMove=1 relayPause_s=0 relayStepMs=100 relayWaypointMs=1000 nNodes=50 area=100 linkRange=50 maxPeers=6 ttl=6 dstRelay=0 connInterval_ms=250 srcInterval_ms=100 packetSize=200 headerSize=26 totalPktSz=226 ble_bitrate_Mbps=4 tx_time_us_approx=468 txWindow_ms=3 dataStartTime_s=3 BLE_MTU=255
+BLE links created total=146
+Route snapshot to dst=49:
+Route chain from src=0 to dst=49: 0 [no-route]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30s
+  Pkts sent     : 0
+  Pkts delivered: 0
+  PDR           : 0.0%
+  BLE txWinSkip : 254
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+  CIS path hops : 0
+  CIG active    : 0 hops
+  CIG busy-miss : 0 events (radio busy at ISO anchor)
+  CIS bg-slowed : 0 links  CI=0slots (0.000 ms)  target was 500.000 ms
+==================
+---
+=== Config3 seed=5 ===
+  node=6 -> nextHop=44 hops=4 connected=1
+  node=9 -> nextHop=12 hops=3 connected=1
+  node=12 -> nextHop=13 hops=2 connected=1
+  node=13 -> nextHop=49 hops=1 connected=1
+  node=18 -> nextHop=49 hops=1 connected=1
+  node=36 -> nextHop=49 hops=1 connected=1
+  node=43 -> nextHop=18 hops=2 connected=1
+  node=44 -> nextHop=43 hops=3 connected=1
+Route chain from src=0 to dst=49: 0 -> 9 -> 12 -> 13 -> 49 [reaches-dst]
+
+=== CONCLUSION ===
+  Routing       : AODV
+  Nodes         : 50  src=0  dst=49
+  SimTime       : 30.000s
+  Pkts sent     : 2734
+  Pkts delivered: 2404
+  PDR           : 87.9%
+  Avg OWD       : 377.2 ms
+  Avg hops      : 3.0
+  OWD breakdown : service=11.2 ms + conn-wait(est)=365.9 ms
+  Per-hop delay : avg=348.9 ms  min=3.8 ms
+  BLE txWinSkip : 1619
+  BLE txDrop    : 0
+  BLE rxErr     : 0
+  App relay-drops: 0
+  CIS path hops : 4
+  CIG active    : 4 hops
+  CIG busy-miss : 0 events (radio busy at ISO anchor)
+  CIS bg-slowed : 15 links  CI=401slots (501.250 ms)  target was 500.000 ms
+==================
+---
