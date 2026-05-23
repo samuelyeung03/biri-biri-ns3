@@ -79,8 +79,15 @@ private:
             return;
         }
 
+        // Account for L2CAP fragmentation: a large app packet becomes multiple
+        // fragments in the LM queue. Compare in app-packet units.
+        uint32_t totalOnAir = pktSize + overhead;
+        uint32_t fragsPerPkt = (totalOnAir > MAX_PDU_PAYLOAD)
+            ? ((totalOnAir - 8 + MAX_FRAG_DATA - 1) / MAX_FRAG_DATA)
+            : 1;
         uint32_t qDepth = lm->GetQueue()->GetCurrentSize().GetValue();
-        uint32_t room = (qDepth < credits) ? (credits - qDepth) : 0;
+        uint32_t appPktsInQueue = qDepth / fragsPerPkt;
+        uint32_t room = (appPktsInQueue < credits) ? (credits - appPktsInQueue) : 0;
         for (uint32_t i = 0; i < room; ++i)
         {
             auto pkt = ns3::Create<ns3::Packet>(pktSize + overhead);

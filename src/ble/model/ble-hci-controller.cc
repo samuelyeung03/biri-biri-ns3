@@ -605,16 +605,16 @@ void BleHciController::HandleLeCreateCis (const HciLeCreateCisParams& p)
       if (!peerBBM) continue;
       Ptr<BleLinkManager> slaveLm = peerBBM->GetLinkManager (myAddr);
       // GetLinkManager returns nullptr when no link exists — guard before
-      // passing to StartPathScheduler to prevent a crash on the first fire.
+      // passing to StartCig to prevent a crash on the first CigFire.
       if (slaveLm == nullptr)
         {
           NS_LOG_WARN ("HandleLeCreateCis: slave LM not found for CIS entry "
                        << (int)i << " — skipping");
           continue;
         }
-      // Start path scheduler on master side; interval = connInterval.
+      // Start CIG on master side; ISO_Interval = connInterval.
       Time isoInterval = masterLm->GetConnInterval ();
-      m_netDevice->GetBBManager ()->StartPathScheduler (
+      m_netDevice->GetBBManager ()->StartCig (
           masterLm, slaveLm, Simulator::Now (), isoInterval);
       // Fire CIS_Established on both sides.
       HciLeCisEstablishedParams evt{};
@@ -636,7 +636,7 @@ void BleHciController::HandleLeCreateCis (const HciLeCreateCisParams& p)
 void BleHciController::HandleLeRemoveCig (const HciLeRemoveCigParams& p)
 {
   (void)p;
-  m_netDevice->GetBBManager ()->StopPathScheduler ();
+  m_netDevice->GetBBManager ()->StopCig ();
   uint8_t ret[2] = {HCI_SUCCESS, p.cigId};
   SendCommandComplete (HCI_OP_LE_REMOVE_CIG, HCI_SUCCESS, ret, sizeof (ret));
 }

@@ -411,11 +411,12 @@ BleDiagEnabled ()
     {
       NS_LOG_FUNCTION (this << triggerLm << newCi);
 
-      // Count non-path master LMs (including triggerLm) to compute slot step.
+      // Count non-CIG master LMs (including triggerLm) to compute slot step.
+      // Real nRF SDC: step = newCI / (numConnections + 1).
       int numMasters = 0;
       for (auto& lm : m_linkManagers)
         {
-          if (lm->IsPathManaged ())                                      continue;
+          if (lm->IsCigManaged ())                                      continue;
           if (lm->GetExpectedRole () != BleLinkManager::MASTER_ROLE)    continue;
           ++numMasters;
         }
@@ -431,7 +432,7 @@ BleDiagEnabled ()
       for (auto& lm : m_linkManagers)
         {
           if (lm == triggerLm)                                          continue;
-          if (lm->IsPathManaged ())                                      continue;
+          if (lm->IsCigManaged ())                                      continue;
           if (lm->GetExpectedRole () != BleLinkManager::MASTER_ROLE)    continue;
 
           // Slot i: offset = i * step.  Apply at Instant = counter + 2.
@@ -462,7 +463,7 @@ BleDiagEnabled ()
       for (auto& lm : m_linkManagers)
         {
           if (lm == targetLm) continue;
-          if (lm->IsPathManaged ()) continue;
+          if (lm->IsCigManaged ()) continue;
 
           int64_t otherOffUs = lm->GetTransmitWindowOffset ().GetMicroSeconds ();
           int64_t otherCiUs  = lm->GetConnInterval ().GetMicroSeconds ();
@@ -658,65 +659,65 @@ BleDiagEnabled ()
     }
 
   // ---------------------------------------------------------------
-  // Path scheduler implementation
+  // CIG scheduler implementation
   // ---------------------------------------------------------------
 
   void
-    BleBBManager::StartPathScheduler (Ptr<BleLinkManager> masterLm,
+    BleBBManager::StartCig (Ptr<BleLinkManager> masterLm,
                             Ptr<BleLinkManager> slaveLm,
                             Time anchorTime,
                             Time isoInterval)
     {
       NS_LOG_FUNCTION (this << anchorTime << isoInterval);
-      m_pathActive = true;
+      m_cigActive = true;
 
-      masterLm->SetPathManaged (true);
-      slaveLm->SetPathManaged  (true);
+      masterLm->SetCigManaged (true);
+      slaveLm->SetCigManaged  (true);
 
-      size_t idx = m_pathEntries.size ();
-      PathCeEntry entry;
+      size_t idx = m_cigEntries.size ();
+      CigEntry entry;
       entry.masterLm    = masterLm;
       entry.slaveLm     = slaveLm;
       entry.isoInterval = isoInterval;
 
       Time delay = anchorTime - Simulator::Now ();
       if (delay < Time (0)) delay = Time (0);
-      entry.timer = Simulator::Schedule (delay, &BleBBManager::PathCeFireEntry, this, idx);
+      entry.timer = Simulator::Schedule (delay, &BleBBManager::CigFireEntry, this, idx);
 
-      m_pathEntries.push_back (entry);
+      m_cigEntries.push_back (entry);
 
-      // Keep legacy members pointing to last entry
-      m_pathMasterLm    = masterLm;
-      m_pathSlaveLm     = slaveLm;
-      m_pathIsoInterval = isoInterval;
+      // Keep legacy members pointing to last entry for HasCig/GetCigBusyMissCount
+      m_cigMasterLm    = masterLm;
+      m_cigSlaveLm     = slaveLm;
+      m_cigIsoInterval = isoInterval;
     }
 
   void
-    BleBBManager::StopPathScheduler ()
+    BleBBManager::StopCig ()
     {
-      for (auto& e : m_pathEntries) {
+      for (auto& e : m_cigEntries) {
         e.timer.Cancel ();
         e.retry.Cancel ();
-        if (e.masterLm) e.masterLm->SetPathManaged (false);
-        if (e.slaveLm)  e.slaveLm->SetPathManaged  (false);
+        if (e.masterLm) e.masterLm->SetCigManaged (false);
+        if (e.slaveLm)  e.slaveLm->SetCigManaged  (false);
       }
-      m_pathEntries.clear ();
-      m_pathActive   = false;
-      m_pathMasterLm = nullptr;
-      m_pathSlaveLm  = nullptr;
-      m_pathBusyMissCount = 0;
+      m_cigEntries.clear ();
+      m_cigActive   = false;
+      m_cigMasterLm = nullptr;
+      m_cigSlaveLm  = nullptr;
+      m_cigBusyMissCount = 0;
     }
 
   void
-    BleBBManager::PathCeFireEntry (size_t idx)
+    BleBBManager::CigFireEntry (size_t idx)
     {
       NS_LOG_FUNCTION (this << idx);
-      if (!m_pathActive || idx >= m_pathEntries.size ()) return;
+      if (!m_cigActive || idx >= m_cigEntries.size ()) return;
 
-      auto& e = m_pathEntries[idx];
-      e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::PathCeFireEntry, this, idx);
+      auto& e = m_cigEntries[idx];
+      e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
 
-      // Preempt any active CE on master side so this path fire can proceed.
+      // Preempt any active CE on master side so this CIG fire can proceed.
       Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
       if (masterActive != nullptr) {
         masterActive->ForceEndTransmitWindow ();
@@ -734,26 +735,26 @@ BleDiagEnabled ()
         e.slaveLm->StartTransmitWindow ();
         e.masterLm->StartTransmitWindow ();
       } else {
-        m_pathBusyMissCount++;
+        m_cigBusyMissCount++;
         e.retry.Cancel ();
-        e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::PathCeRetryEntry, this, idx);
+        e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::CigRetryEntry, this, idx);
       }
     }
 
   void
-    BleBBManager::PathCeRetryEntry (size_t idx)
+    BleBBManager::CigRetryEntry (size_t idx)
     {
       NS_LOG_FUNCTION (this << idx);
-      if (!m_pathActive || idx >= m_pathEntries.size ()) return;
+      if (!m_cigActive || idx >= m_cigEntries.size ()) return;
 
-      auto& e = m_pathEntries[idx];
+      auto& e = m_cigEntries[idx];
 
       Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
-      if (masterActive != nullptr && !masterActive->IsPathManaged ()) {
+      if (masterActive != nullptr && !masterActive->IsCigManaged ()) {
         masterActive->ForceEndTransmitWindow ();
       }
       Ptr<BleLinkManager> slaveActive = e.slaveLm->GetBBManager()->GetActiveLinkManager ();
-      if (slaveActive != nullptr && !slaveActive->IsPathManaged ()) {
+      if (slaveActive != nullptr && !slaveActive->IsCigManaged ()) {
         slaveActive->ForceEndTransmitWindow ();
       }
 
@@ -764,21 +765,21 @@ BleDiagEnabled ()
         e.slaveLm->StartTransmitWindow ();
         e.masterLm->StartTransmitWindow ();
       } else {
-        e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::PathCeRetryEntry, this, idx);
+        e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::CigRetryEntry, this, idx);
       }
     }
 
-  // Legacy wrappers
+  // Legacy wrappers — kept for backward compat with code that uses single-CIG API
   void
-    BleBBManager::PathCeFire ()
+    BleBBManager::CigFire ()
     {
-      if (!m_pathEntries.empty ()) PathCeFireEntry (0);
+      if (!m_cigEntries.empty ()) CigFireEntry (0);
     }
 
   void
-    BleBBManager::PathCeRetry ()
+    BleBBManager::CigRetry ()
     {
-      if (!m_pathEntries.empty ()) PathCeRetryEntry (0);
+      if (!m_cigEntries.empty ()) CigRetryEntry (0);
     }
 
    void
@@ -885,7 +886,7 @@ BleDiagEnabled ()
            NS_LOG_DEBUG ("BB_TO_LM t=" << Simulator::Now ().GetSeconds ()
                << "s node=" << this->GetNetDevice()->GetNode()->GetId()
                << " dst=" << destAddr
-               << " pathManaged=" << activeLinkManager->IsPathManaged ()
+               << " cigManaged=" << activeLinkManager->IsCigManaged ()
                << " lmQueue=" << activeLinkManager->GetQueue ()->GetCurrentSize ());
            if (BleDiagEnabled ())
            {

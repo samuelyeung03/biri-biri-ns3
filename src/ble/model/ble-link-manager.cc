@@ -752,8 +752,8 @@ namespace ns3 {
      BleLinkManager::PrepareNextTransmitWindow ()
      {
        NS_LOG_FUNCTION (this);
-       // Path-managed LMs are driven exclusively by BleBBManager::PathCeFire.
-       if (m_pathManaged) return;
+       // CIG-managed LMs are driven exclusively by BleBBManager::CigFire.
+       if (m_cigManaged) return;
        // Superframe-managed LMs are driven by the superframe scheduler.
        if (m_superframeManaged) return;
 
@@ -803,7 +803,7 @@ namespace ns3 {
 
        // Compute the staggered TX-window offset for this LM (slot 0 = offset 0).
        Time offset = MicroSeconds (0);
-       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_pathManaged && !m_superframeManaged)
+       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_cigManaged && !m_superframeManaged)
          offset = m_bbManager->ComputeStaggerOffset (this, newInterval);
 
        // Store as a pending update at Instant = currentCounter + 2.
@@ -814,7 +814,7 @@ namespace ns3 {
 
        // Trigger the coordinator to set pending updates on all other master LMs
        // on this node with staggered offsets (slots 1, 2, …).
-       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_pathManaged && !m_superframeManaged)
+       if (m_bbManager != nullptr && expectedRole == MASTER_ROLE && !m_cigManaged && !m_superframeManaged)
          {
            Time step = std::max (GetTransmitWindowSize (), MicroSeconds (3000));
            m_bbManager->CoordinateConnIntervalUpdate (this, newInterval, step);
@@ -1065,7 +1065,7 @@ namespace ns3 {
          if (m_endOfCurrentWindow.IsPending())
            m_endOfCurrentWindow.Cancel();
          Time slotTime;
-         if (m_superframeManaged || m_pathManaged)
+         if (m_superframeManaged || m_cigManaged)
          {
            // Extend by one PDU round-trip, but cap total CE at txWindow.
            Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
@@ -1085,7 +1085,7 @@ namespace ns3 {
                numLinks++;
            if (numLinks < 2) numLinks = 2;
            slotTime = GetConnInterval() / numLinks;
-           if (this->GetBBManager()->HasPathScheduler())
+           if (this->GetBBManager()->HasCig())
              slotTime = std::min(slotTime, GetTransmitWindowSize());
          }
          m_endOfCurrentWindow = Simulator::Schedule(
@@ -1093,9 +1093,9 @@ namespace ns3 {
              &BleLinkManager::EndTransmitWindow, this);
          this->GetBBManager()->GetLinkController()->PrepareForReception(this);
        }
-       else if (m_pathManaged && GetMyLastMD())
+       else if (m_cigManaged && GetMyLastMD())
        {
-          // Path-managed slave sent with MD=1: wait for master's ACK to send next PDU
+          // CIG slave sent with MD=1: wait for master's ACK to send next PDU
           if (m_endOfCurrentWindow.IsPending()) m_endOfCurrentWindow.Cancel();
           m_endOfCurrentWindow = Simulator::Schedule(MicroSeconds(1500),
               &BleLinkManager::EndTransmitWindow, this);
@@ -1147,9 +1147,9 @@ namespace ns3 {
          SetLastTransmitWindowTime(Simulator::Now());
          m_connEventCounter++;   // advance counter every CE, enabling Instant tracking
          // Slot timeout = CI / numLinks on this node (fair share).
-         // For superframe-managed or path-managed LMs, use txWindow as the CE bound.
+         // For superframe-managed or CIG-managed LMs, use txWindow as the CE bound.
          Time slotTime;
-         if (m_superframeManaged || m_pathManaged)
+         if (m_superframeManaged || m_cigManaged)
          {
            slotTime = GetTransmitWindowSize ();
          }
@@ -1161,8 +1161,8 @@ namespace ns3 {
                numLinks++;
            if (numLinks < 2) numLinks = 2;
            slotTime = GetConnInterval() / numLinks;
-           // Cap non-path CE duration so background links don't block path fires.
-           if (this->GetBBManager()->HasPathScheduler())
+           // Cap non-CIG CE duration so background links don't block CIG fires.
+           if (this->GetBBManager()->HasCig())
              slotTime = std::min(slotTime, GetTransmitWindowSize());
          }
          m_endOfCurrentWindow = Simulator::Schedule (
