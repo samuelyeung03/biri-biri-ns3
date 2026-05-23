@@ -13,6 +13,7 @@
 #include "../src/model/SimConfig.h"
 #include "../src/model/SimContext.h"
 #include "../src/mesh/BleNode.h"
+#include "SuiteHelpers.h"
 #include "RunResult.h"
 
 // Topology selection.

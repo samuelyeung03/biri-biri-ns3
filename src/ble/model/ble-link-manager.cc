@@ -1060,35 +1060,7 @@ namespace ns3 {
        this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
        bool masterMustAck = (expectedRole == MASTER_ROLE);
 
-       // For CIG-managed slaves with more data (MD=1), always wait for the
-       // master's ACK rather than relying on GetPeerHasMoreData() which may be
-       // stale when the master only sends keepalives (SN never advances, so the
-       // slave's ManageSequenceNumberRX returns false and PeerHasMoreData is
-       // never updated after the first CE).
-       if (m_cigManaged && expectedRole == SLAVE_ROLE && GetMyLastMD())
-       {
-          // CIG slave sent with MD=1: wait for master's ACK to send next PDU.
-          // Timeout must cover the full round-trip: T_IFS(150) + master ACK TX
-          // (76) + T_IFS(150) + TX_PREP(50) + max PDU TX (~1100) = ~1526us.
-          // Use remaining cisWindow time to guarantee the next PDU completes.
-          if (m_endOfCurrentWindow.IsPending()) m_endOfCurrentWindow.Cancel();
-          Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
-          Time remaining = GetTransmitWindowSize () - elapsed;
-          if (remaining <= MicroSeconds (400)) {
-            this->GetBBManager()->SetActiveLinkManager(0);
-            return;
-          }
-          m_endOfCurrentWindow = Simulator::Schedule(remaining,
-              &BleLinkManager::EndTransmitWindow, this);
-          // Force the ARQ to accept the next PDU as fresh data: the master WILL
-          // ACK frag 1 (CIG guarantees delivery), so pre-set receivedPeerNESN
-          // to differ from our current SN.  This prevents ManageSequenceNumberTX
-          // from returning false (retransmit) when the master's ACK carries a
-          // stale NESN due to its own retransmission of old data.
-          m_receivedPeerNESN = !m_sequenceNumber;
-          this->GetBBManager()->GetLinkController()->PrepareForReception(this);
-       }
-       else if (GetPeerHasMoreData() || masterMustAck)
+       if (GetPeerHasMoreData() || masterMustAck)
        {
          if (m_endOfCurrentWindow.IsPending())
            m_endOfCurrentWindow.Cancel();
@@ -1098,7 +1070,7 @@ namespace ns3 {
            // Extend by one PDU round-trip, but cap total CE at txWindow.
            Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
            Time remaining = GetTransmitWindowSize () - elapsed;
-           slotTime = std::min (MicroSeconds (1600), remaining);
+           slotTime = std::min (MicroSeconds (1500), remaining);
            if (slotTime <= MicroSeconds (0))
            {
              this->GetBBManager()->SetActiveLinkManager(0);
@@ -1123,13 +1095,9 @@ namespace ns3 {
        }
        else if (m_cigManaged && GetMyLastMD())
        {
-          // Handled by the early check above for CIG slaves; this branch now
-          // only fires for CIG masters with MD=1 (rare).
+          // CIG slave sent with MD=1: wait for master's ACK to send next PDU
           if (m_endOfCurrentWindow.IsPending()) m_endOfCurrentWindow.Cancel();
-          Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
-          Time remaining = GetTransmitWindowSize () - elapsed;
-          if (remaining <= MicroSeconds (0)) remaining = MicroSeconds (1600);
-          m_endOfCurrentWindow = Simulator::Schedule(remaining,
+          m_endOfCurrentWindow = Simulator::Schedule(MicroSeconds(1500),
               &BleLinkManager::EndTransmitWindow, this);
           this->GetBBManager()->GetLinkController()->PrepareForReception(this);
        }
@@ -1215,15 +1183,11 @@ namespace ns3 {
            // "retransmitting" them only wastes connection events and permanently
            // blocks real DATA that is waiting in m_queue.  Only frames with
            // actual payload (LLID=0b10) should survive across window boundaries.
-           // For CIG-managed links, also clear stale DATA frames: the CIG
-           // guarantees delivery within the cisWindow, so any leftover from a
-           // previous CE is either already delivered or lost — retransmitting it
-           // wastes the next CE and confuses the slave's PeerHasMoreData state.
            if (this->GetCurrentPacket() != nullptr)
            {
              BleMacHeader bmhKA;
              this->GetCurrentPacket()->PeekHeader(bmhKA);
-             if ((bmhKA.GetLLID() == 0b01 && bmhKA.GetLength() == 0) || m_cigManaged)
+             if (bmhKA.GetLLID() == 0b01 && bmhKA.GetLength() == 0)
              {
                NS_LOG_INFO("StartTransmitWindow: clearing stale keepalive dummy "
                            "from previous CE — allowing queued DATA to dequeue");

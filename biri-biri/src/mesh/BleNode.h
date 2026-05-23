@@ -74,6 +74,10 @@ public:
         m_routingManager.SetCallbacks(std::move(cb));
     }
 
+    // Public accessor for routing manager.
+    RoutingManager& GetRoutingManager() { return m_routingManager; }
+    const RoutingManager& GetRoutingManager() const { return m_routingManager; }
+
     // Static registry — one entry per node, populated in StartApplication().
     static BleNode* GetInstance(uint32_t nodeId)
     {
@@ -104,6 +108,26 @@ public:
     {
         m_routingManager.NotifyRouteFound(src, dst, path);
     }
+
+    // Schedule source data pump that waits for route before sending.
+    void ScheduleSourceWithRouteWait(double startTimeSec)
+    {
+        ns3::Simulator::Schedule(ns3::Seconds(startTimeSec),
+            &BleNode::SourceTickWithRouteWait, this);
+    }
+
+    // Extra flow support for multi-flow tests.
+    struct FlowState { uint32_t src; uint32_t dst; ns3::Time interval; uint32_t seq = 0; };
+
+    void AddFlow(uint32_t src, uint32_t dst, ns3::Time interval, double startTimeSec)
+    {
+        m_flows.push_back({src, dst, interval, 0});
+        std::size_t idx = m_flows.size() - 1;
+        ns3::Simulator::Schedule(ns3::Seconds(startTimeSec),
+            &BleNode::FlowTick, this, idx);
+    }
+
+    const std::vector<FlowState>& GetFlowStats() const { return m_flows; }
 
     // Reduce CI on path hops and raise CI on non-path links.
     // pathCiUnits : new CI for path links (1.25ms units)
@@ -564,6 +588,58 @@ public:
             Seconds(m_ble.connIntervalUnits * 1.25e-3), &BleNode::SourceTick, this);
     }
 
+    // Source tick that uses routing callbacks (waits for route).
+    void SourceTickWithRouteWait()
+    {
+        using namespace ns3;
+        if (Simulator::Now().GetSeconds() >= m_sim.simTime) return;
+
+        // If routing mode requires a route, check hasRoute first.
+        if (m_routingManager.GetCallbacks().hasRoute &&
+            !m_routingManager.GetCallbacks().hasRoute(g_srcNode, g_dstNode))
+        {
+            // Retry after one CI.
+            Simulator::Schedule(Seconds(m_ble.connIntervalUnits * 1.25e-3),
+                                &BleNode::SourceTickWithRouteWait, this);
+            return;
+        }
+
+        auto payload = Create<Packet>(m_sim.packetSize + g_gattOverhead);
+        uint32_t seq   = m_ctx->sourceSeq++;
+        g_sourceSeq    = m_ctx->sourceSeq;
+        g_sduSentCount = m_ctx->sourceSeq;
+        uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
+
+        m_routingManager.SendData(g_srcNode, g_dstNode, seq, payload, nowUs);
+
+        m_sourceEvent = Simulator::Schedule(
+            g_sourceInterval, &BleNode::SourceTickWithRouteWait, this);
+    }
+
+    // Extra flow tick.
+    void FlowTick(std::size_t flowIdx)
+    {
+        using namespace ns3;
+        if (Simulator::Now().GetSeconds() >= m_sim.simTime) return;
+        if (flowIdx >= m_flows.size()) return;
+
+        auto& f = m_flows[flowIdx];
+
+        if (m_routingManager.GetCallbacks().hasRoute &&
+            !m_routingManager.GetCallbacks().hasRoute(f.src, f.dst))
+        {
+            Simulator::Schedule(Seconds(m_ble.connIntervalUnits * 1.25e-3),
+                                &BleNode::FlowTick, this, flowIdx);
+            return;
+        }
+
+        auto payload = Create<Packet>(m_sim.packetSize + g_gattOverhead);
+        uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
+        m_routingManager.SendData(f.src, f.dst, f.seq++, payload, nowUs);
+
+        Simulator::Schedule(f.interval, &BleNode::FlowTick, this, flowIdx);
+    }
+
     // ── BLE device helper ────────────────────────────────────────────────
     ns3::Ptr<BleNetDevice> GetBleDevice() const
     {
@@ -600,6 +676,9 @@ public:
     // ── Timers ────────────────────────────────────────────────────────────
     ns3::EventId m_keepaliveEvent;
     ns3::EventId m_sourceEvent;
+
+    // ── Extra flows ──────────────────────────────────────────────────────
+    std::vector<FlowState> m_flows;
 
     // ── Per-node stats ────────────────────────────────────────────────────
     uint32_t m_fwdCount      = 0;

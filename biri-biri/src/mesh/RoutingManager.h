@@ -21,12 +21,19 @@ struct RoutingCallbacks
     // path is the full ordered hop list [src, relay..., dst].
     std::function<void(uint32_t src, uint32_t dst,
                        const std::vector<uint32_t>& path)> onRouteFound;
+
+    // Query next hop for src→dst (used by backpressure source).
+    std::function<uint32_t(uint32_t src, uint32_t dst)> getNextHop;
+
+    // Check if a route exists for src→dst.
+    std::function<bool(uint32_t src, uint32_t dst)> hasRoute;
 };
 
 class RoutingManager
 {
 public:
     void SetCallbacks(RoutingCallbacks cb) { m_cb = std::move(cb); }
+    const RoutingCallbacks& GetCallbacks() const { return m_cb; }
 
     // Start route discovery for src→dst.
     // For FLOOD: no-op (flooding is self-discovering).
@@ -40,6 +47,14 @@ public:
     {
         ns3::Simulator::Schedule(ns3::Seconds(atSeconds),
             [this, srcNode, dstNode]() { StartDiscovery(srcNode, dstNode); });
+    }
+
+    // Schedule multiple route discovery attempts at specified times.
+    void ScheduleDiscoveryWithRetries(uint32_t srcNode, uint32_t dstNode,
+                                      std::initializer_list<double> times)
+    {
+        for (double t : times)
+            ScheduleDiscovery(t, srcNode, dstNode);
     }
 
     // Send a data packet via the active routing protocol.

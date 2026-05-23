@@ -15,7 +15,8 @@
 //   for g in 1 2 3 4 5 6; do $EXE --group=$g >results_g$g.txt 2>&1 & done; wait
 //   grep '^RESULT' results_g*.txt | sort -t= -k2,2
 
-#include "../../ble-common.h"
+#define BLE_SUITE_SKIP_MAIN
+#include "ble-common.h"
 #include "../src/protocol/PacketTypes.h"
 #include "../src/mesh/MessageHandler.h"
 #include "../src/mesh/BleNode.h"
