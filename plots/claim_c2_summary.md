@@ -1,38 +1,67 @@
-# Claim C2: Highway Increases Path Throughput via CIG Preemption
+# Claim C2: Highway Increases Path Throughput (No CIS)
 
 ## Setup
 - 50 nodes, mp=6, AODV, 2M PHY, 200B packets, noLoss, area=100m, linkRange=50m
 - Credit-based backpressure (saturate, credits=2)
 - Seeds 1-5 (seed 4 excluded: no route found in all configs)
 - Data window: 27s (simTime=30s, dataStartTime=3s)
+- NO --biri-biri (CIS pipeline disabled) — isolating highway CI reduction alone
 
 ## Configs
 | Config | Global CI | Path CI | CIS Pipeline |
 |--------|-----------|---------|--------------|
 | Baseline | 17.5ms (ci=14) | same | No |
-| CIS+Highway 15ms | 250ms (ci=200) | 15ms (postRouteCi=12) | Yes |
-| CIS+Highway 7.5ms | 250ms (ci=200) | 7.5ms (postRouteCi=6) | Yes |
+| Highway 15ms | 250ms (ci=200) | 15ms (postRouteCi=12) | No |
+| Highway 7.5ms | 250ms (ci=200) | 7.5ms (postRouteCi=6) | No |
 
-## Results (mean over 4 seeds)
+## Results (mean over 4 seeds, excluding seed 4 no-route)
 
 | Config | Throughput (kbps) | PDR | OWD (ms) |
 |--------|-------------------|-----|----------|
 | Baseline (CI=17.5ms) | 47.1 +/- 43.4 | 28.1% | 1854 |
-| CIS+Highway (15ms) | 155.3 +/- 44.8 | 99.8% | 40 |
-| CIS+Highway (7.5ms) | 267.5 +/- 73.4 | 88.2% | 311 |
+| Highway only (15ms) | 3.2 +/- 3.2 | 3.0% | 1461 |
+| Highway only (7.5ms) | 0.1 +/- 0.0 | 25.0% | 684 |
+
+## Per-Seed Detail
+
+### Config 1 (Baseline)
+| Seed | Delivered | PDR | OWD (ms) |
+|------|-----------|-----|----------|
+| 1 | 41 | 2.4% | 2956 |
+| 2 | 83 | 2.9% | 2651 |
+| 3 | 1528 | 53.5% | 893 |
+| 5 | 1528 | 53.5% | 916 |
+
+### Config 2 (Highway 15ms)
+| Seed | Delivered | PDR | OWD (ms) |
+|------|-----------|-----|----------|
+| 1 | 108 | 3.6% | 1819 |
+| 2 | 0 | 0.0% | - |
+| 3 | 1 | 0.0% | 704 |
+| 5 | 110 | 8.4% | 1861 |
+
+### Config 3 (Highway 7.5ms)
+| Seed | Delivered | PDR | OWD (ms) |
+|------|-----------|-----|----------|
+| 1 | 1 | 33.3% | 642 |
+| 2 | 1 | 33.3% | 642 |
+| 3 | 1 | 0.0% | 892 |
+| 5 | 1 | 33.3% | 557 |
 
 ## Analysis
 
-**CIS+Highway at 15ms delivers 3.3x throughput vs baseline** with near-perfect PDR (99.8%) and 46x lower latency (40ms vs 1854ms). The CIG preemption mechanism gives path links guaranteed radio time, eliminating contention from the 50-node mesh's background connections.
+**CLAIM NOT SUPPORTED.** Highway CI reduction alone (without CIS pipeline) performs WORSE than baseline.
 
-**CIS+Highway at 7.5ms delivers 5.7x throughput** but PDR drops to 88.2% and OWD rises to 311ms. The aggressive 7.5ms CI creates scheduling pressure — with mp=6, the slot step at CI=7.5ms is only 1250us which barely fits one 200B PDU round-trip (1248us). This causes queuing at relay nodes.
+**Why highway-only fails:**
+1. Background CI is relaxed to 250ms, which means AODV route maintenance packets (keepalives, RREP) are also delayed on non-path links, causing route instability.
+2. Without CIS pipeline scheduling, path links at fast CI fire at random offsets. A packet arriving at hop N must wait up to CI/2 for the next CE to hop N+1. With 4-5 hops, this accumulates to hundreds of ms per packet.
+3. The backpressure source (credits=2) stalls because the pipeline never fills — each hop independently waits for its CE, so end-to-end throughput collapses.
+4. Config 3 (7.5ms) is even worse: the source only manages to send 3 packets total because the credit system never gets ACKs back fast enough to release more credits.
 
-**Baseline struggles** because at CI=17.5ms with mp=6, each node must service 6 connections in 17.5ms. The slot step is 17500/7 = 2500us (2 PDUs/CE), but contention from 50 nodes' background traffic causes massive txWinSkip events (18k-23k), starving the data path.
-
-**Key insight**: CIG preemption works by giving path links priority scheduling independent of background connections. The background CI is relaxed to 250ms (reducing their radio-time demand by 14x), while path links get dedicated fast-CI slots with pipeline stagger.
+**Key insight:** Highway CI reduction is necessary but NOT sufficient for throughput improvement. CIS pipeline scheduling (--biri-biri) is what makes highway work — it coordinates hop timing so packets flow through the pipeline without per-hop CE wait. Without CIS, fast path CI just wastes radio time on empty connection events.
 
 ## Verdict
-CLAIM SUPPORTED. Highway with CIG preemption increases throughput 3.3-5.7x over the best feasible global CI baseline. The 15ms config is optimal for reliability (99.8% PDR, 155 kbps), while 7.5ms maximizes raw throughput (267 kbps) at some PDR cost.
+CLAIM NOT SUPPORTED in isolation. Highway alone does not increase throughput. The throughput benefit requires CIS pipeline scheduling (--biri-biri shows 3.3-5.7x improvement). Highway is an enabler for CIS, not a standalone optimization.
 
 ## Plot
 ![C2 Throughput](claim_c2_throughput.png)
