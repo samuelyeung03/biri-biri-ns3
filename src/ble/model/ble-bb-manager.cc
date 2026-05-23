@@ -715,6 +715,12 @@ BleDiagEnabled ()
       if (!m_cigActive || idx >= m_cigEntries.size ()) return;
 
       auto& e = m_cigEntries[idx];
+
+      // Flush pending relay packets so they're in LM queues before CE fires
+      HandlePacket();
+      if (e.slaveLm)
+        e.slaveLm->GetBBManager()->HandlePacket();
+
       e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
 
       // Preempt any active CE on master side so this CIG fire can proceed.
