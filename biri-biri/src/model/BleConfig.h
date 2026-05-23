@@ -38,4 +38,22 @@ struct BleConfig
     // Should be coprime with postRouteCiUnits to avoid phase-lock collisions.
     // 0 = auto: NearestCoprimePrime(80, postRouteCiUnits) ≈ 100ms.
     uint32_t bgCiUnits             = 0;
+
+    // ── Superframe scheduling ──────────────────────────────────────────
+    // Time-partitions the radio into a maintenance window (non-path links)
+    // followed by a data window (path links at fast CI). Mutually exclusive
+    // with pipeline scheduling (--biri-biri).
+    bool     superframeEnabled     = false;
+    uint32_t superframePeriodUnits = 160;   // 200ms
+    uint32_t maintWindowUnits      = 16;    // 20ms (0 = auto-compute from peer count)
+    uint32_t sfPathCiUnits         = 6;     // 7.5ms path CI in data window
+
+    // ── Backpressure source ────────────────────────────────────────────
+    // Max packets in next-hop LM queue before source pauses injection.
+    // 0 = disabled (fixed-interval). 1 = strict 1-pkt-per-CE.
+    uint32_t backpressureLimit     = 0;
+
+    // ── Pipeline scheduling (--biri-biri) ───────────────────────────────
+    bool     biriBiri              = false;
+    double   bgCiMult              = 2.0;
 };
