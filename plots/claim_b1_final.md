@@ -25,7 +25,7 @@
 With 20 seeds at the realistic D1 topology, the two competing effects are clearly visible in the dual-axis plot:
 
 - **Hop count falls** from 7.8 (mp=3) to 6.5 (mp=8) as denser per-node peering lets routes take shorter detours through the mesh.
-- **CI rises** linearly with mp (10 ms -> 22.5 ms) because each peer needs its own non-overlapping slot.
+- **CI rises** linearly with mp (10 ms -> 22.5 ms) because each peer needs its own CE budget (per-conn CE budget ~= CI/N, so CI must grow with N for CEs to fit).
 - **OWD net effect**: still rises with mp (48 ms -> ~90 ms) because the CI growth dominates the modest hop-count savings.
 
 OWD distribution (box plot) shows mp=4-5 staying mostly below 100 ms, while mp=6-8 push the upper quartile across the RTC budget. mp=3 has the lowest OWD but only 5/20 seeds achieved any connectivity, so it is not robust.
