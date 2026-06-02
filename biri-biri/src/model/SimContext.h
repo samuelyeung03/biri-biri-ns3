@@ -37,13 +37,23 @@ struct SimContext
     std::vector<uint32_t> nodeRecvCount;
     std::vector<uint32_t> nodeFwdCount;
     std::vector<uint32_t> nodeTxWinSkip;
+    std::vector<uint32_t> nodeBleMacTx;
+    std::vector<uint32_t> nodeBleMacTxDrop;
+    std::vector<uint32_t> nodeBleMacRx;
+    std::vector<uint32_t> nodeBleMacRxErr;
     std::vector<uint32_t> nodeLinkCreateCount;
     std::vector<std::set<uint32_t>> nodeUsedSlots;
     std::map<std::pair<uint32_t, uint32_t>, uint32_t> linkSlotMap;
 
     // ── Per-packet delivery hook (set by test suite) ──────────────────────
     // Mirrors bitchat NetworkMetricsManager per-packet callbacks.
-    std::function<void(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs)>
+    // Phase 4: `hops` added (the routed-hops field from FloodHeader /
+    // AodvDataHeader) so suites can accumulate per-pkt hop sums without
+    // needing to peel headers again. Engine.onDelivery (which lacks
+    // nodeId) wraps this with selfNodeId implicit; the wiring layer
+    // re-injects nodeId here.
+    std::function<void(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
+                       uint8_t hops)>
         perPktDeliveryHook;
 
     bool earlyStop = false;
@@ -53,6 +63,10 @@ struct SimContext
         nodeRecvCount.assign(nNodes, 0);
         nodeFwdCount.assign(nNodes, 0);
         nodeTxWinSkip.assign(nNodes, 0);
+        nodeBleMacTx.assign(nNodes, 0);
+        nodeBleMacTxDrop.assign(nNodes, 0);
+        nodeBleMacRx.assign(nNodes, 0);
+        nodeBleMacRxErr.assign(nNodes, 0);
         nodeLinkCreateCount.assign(nNodes, 0);
         nodeUsedSlots.assign(nNodes, std::set<uint32_t>{});
         linkSlotMap.clear();
@@ -78,6 +92,10 @@ struct SimContext
         nodeRecvCount.clear();
         nodeFwdCount.clear();
         nodeTxWinSkip.clear();
+        nodeBleMacTx.clear();
+        nodeBleMacTxDrop.clear();
+        nodeBleMacRx.clear();
+        nodeBleMacRxErr.clear();
         nodeLinkCreateCount.clear();
         nodeUsedSlots.clear();
         linkSlotMap.clear();

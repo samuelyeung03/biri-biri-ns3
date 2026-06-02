@@ -1,0 +1,48 @@
+AODV CI Relaxation Test: Baseline vs Biribiri CIS
+  Nodes: 50
+  maxPeers: [2, 4, 6, 8, 10]
+  RNG seeds: 10 (runs 1..10)
+  Total simulations: 100 (50 baseline + 50 biribiri)
+  Workers: 8
+  CIS bg-mult: 2.0
+
+  Progress: 8/100 (3s elapsed)
+  Progress: 16/100 (9s elapsed)
+  Progress: 24/100 (15s elapsed)
+  Progress: 32/100 (22s elapsed)
+  Progress: 40/100 (30s elapsed)
+  Progress: 48/100 (36s elapsed)
+  Progress: 56/100 (38s elapsed)
+  Progress: 64/100 (43s elapsed)
+  Progress: 72/100 (48s elapsed)
+  Progress: 80/100 (55s elapsed)
+  Progress: 88/100 (62s elapsed)
+  Progress: 96/100 (68s elapsed)
+  Progress: 100/100 (70s elapsed)
+
+All 100 simulations completed in 69.8s
+
+=== Summary: AODV Baseline vs Biribiri CIS (averages over connected runs) ===
+mode     | maxPeers | CI_ms | PDR_% | OWD_ms | tput_kbps | hops | disconn_% | runs
+---------+----------+-------+-------+--------+-----------+------+-----------+-----
+baseline | 2        | 30.0  | 0.0   | 0.0    | 0.0       | 0.0  | 100.0     | 10  
+baseline | 4        | 30.0  | 100.0 | 106.8  | 16.5      | 4.5  | 0.0       | 10  
+baseline | 6        | 35.0  | 100.0 | 91.0   | 16.5      | 3.8  | 0.0       | 10  
+baseline | 8        | 45.0  | 100.0 | 147.4  | 16.6      | 4.2  | 0.0       | 10  
+baseline | 10       | 55.0  | 90.3  | 176.5  | 16.5      | 3.7  | 0.0       | 10  
+biribiri | 2        | 30.0  | 0.0   | 0.0    | 0.0       | 0.0  | 100.0     | 10  
+biribiri | 4        | 30.0  | 99.0  | 92.6   | 16.4      | 4.5  | 0.0       | 10  
+biribiri | 6        | 35.0  | 95.3  | 83.8   | 15.8      | 3.8  | 0.0       | 10  
+biribiri | 8        | 45.0  | 80.7  | 94.2   | 13.7      | 4.2  | 0.0       | 10  
+biribiri | 10       | 55.0  | 79.3  | 114.0  | 13.1      | 3.7  | 0.0       | 10  
+
+=== Biribiri CIS Improvement Over Baseline ===
+  OWD units: ms | throughput units: kbps
+maxPeers | CI_ms | base_OWD | biri_OWD | OWD_reduction | base_tput | biri_tput | tput_gain | base_PDR | biri_PDR
+---------+-------+----------+----------+---------------+-----------+-----------+-----------+----------+---------
+4        | 30.0  | 106.8    | 92.6     | +13.3%        | 16.5      | 16.4      | -0.7%     | 100.0    | 99.0    
+6        | 35.0  | 91.0     | 83.8     | +7.9%         | 16.5      | 15.8      | -4.4%     | 100.0    | 95.3    
+8        | 45.0  | 147.4    | 94.2     | +36.1%        | 16.6      | 13.7      | -17.2%    | 100.0    | 80.7    
+10       | 55.0  | 176.5    | 114.0    | +35.4%        | 16.5      | 13.1      | -20.6%    | 90.3     | 79.3    
+
+CSV saved: /home/samuelyeung03/ns3/biri-biri-ns3/results_ci_relax_aodv.csv

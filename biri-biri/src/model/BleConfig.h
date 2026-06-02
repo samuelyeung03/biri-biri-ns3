@@ -56,4 +56,9 @@ struct BleConfig
     // ── Pipeline scheduling (--biri-biri) ───────────────────────────────
     bool     biriBiri              = false;
     double   bgCiMult              = 2.0;
+
+    // ── Capacity Load Metric (CLM) ──────────────────────────────────────
+    // Max active relay flows per relay node. 0 = disabled (no spatial mux).
+    // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.
+    uint32_t clmMax                = 0;
 };

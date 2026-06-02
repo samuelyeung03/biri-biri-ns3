@@ -1,4 +1,13 @@
 #pragma once
+//
+// Phase 6g: BleNode.h is now drop-in reusable — zero references to
+// any legacy `g_*` global state. The pre-Phase-6g `BLE_LEGACY_MIRROR_
+// GLOBALS`-gated mirror writes (g_rxSockets / g_sourceSeq /
+// g_sduSentCount / g_nodeBleMac* / g_nodeTxWinSkip) and the
+// `useLegacyDispatch`-gated free-function Handle* dispatch branch
+// have all been deleted. Every TU dispatches via the per-node
+// RoutingEngine (BleNode::OnReceive → m_routingEngine->HandlePacket).
+//
 #include <deque>
 #include <vector>
 #include <memory>
@@ -10,6 +19,12 @@
 #include "ns3/packet-socket-address.h"
 #include "ns3/event-id.h"
 #include "../protocol/PacketTypes.h"
+#include "../protocol/RoutingEngine.h"
+#include "../protocol/AodvNodeEngine.h"
+#include "../protocol/FloodNodeEngine.h"
+#include "../protocol/DsrNodeEngine.h"
+#include "../protocol/ZrpNodeEngine.h"
+#include "../protocol/ClusterNodeEngine.h"
 #include "../model/BleConfig.h"
 #include "../model/SimConfig.h"
 #include "../model/SimContext.h"
@@ -289,6 +304,157 @@ public:
         }
     }
     // ── ns3::Application ─────────────────────────────────────────────────
+    // Build a NodeTransport closure for the per-node routing engine. The
+    // engine never reaches into other nodes' state; every cross-node op
+    // goes through these closures (sendUnicast / broadcastToPeers /
+    // isConnected). selfNodeId is fixed for the engine's lifetime.
+    NodeTransport BuildEngineTransport(uint32_t nodeId)
+    {
+        NodeTransport tx;
+        tx.selfNodeId = nodeId;
+        tx.sendUnicast = [this](uint32_t toNode, ns3::Ptr<ns3::Packet> pkt) {
+            SendUnicast(toNode, pkt, /*dropOnFull=*/false);
+        };
+        tx.broadcastToPeers = [this, nodeId](uint32_t excludeNode,
+                                              ns3::Ptr<ns3::Packet> pkt) {
+            for (uint32_t peer : m_peerManager.GetConnectedPeers(
+                                     nodeId, *m_bleDevices, m_sim.nNodes)) {
+                if (peer == excludeNode) continue;
+                SendUnicast(peer, pkt->Copy(), /*dropOnFull=*/false);
+            }
+        };
+        tx.isConnected = [this, nodeId](uint32_t peerId) -> bool {
+            using namespace ns3;
+            if (peerId >= m_sim.nNodes) return false;
+            auto bbm = DynamicCast<BleNetDevice>(
+                           m_bleDevices->Get(nodeId))->GetBBManager();
+            Mac16Address addr = Mac16Address::ConvertFrom(
+                m_bleDevices->Get(peerId)->GetAddress());
+            return bbm->LinkExists(addr);
+        };
+        tx.peerNextHop = [](uint32_t peerId, uint32_t dst) -> uint32_t {
+            auto* peer = BleNode::GetInstance(peerId);
+            if (!peer || !peer->m_routingEngine) return UINT32_MAX;
+            return peer->m_routingEngine->GetNextHop(dst);
+        };
+        return tx;
+    }
+
+    // Factory: instantiate the per-node engine matching m_sim.routingMode.
+    // Wires NodeTransport and the onRouteFound / onDelivery / onCiReduce
+    // hooks. Called from StartApplication() once m_socket is bound.
+    void CreateRoutingEngine(uint32_t nodeId)
+    {
+        switch (static_cast<RoutingMode>(m_sim.routingMode))
+        {
+        case RoutingMode::FLOOD: {
+            FloodNodeEngine::Config cfg;
+            cfg.ttl      = m_sim.ttl;
+            cfg.dstRelay = m_sim.dstRelay;
+            m_routingEngine = std::make_unique<FloodNodeEngine>(cfg);
+            break;
+        }
+        case RoutingMode::AODV:
+        case RoutingMode::AOMDV: {
+            AodvNodeEngine::Config cfg;
+            cfg.connIntervalUnits = m_ble.connIntervalUnits;
+            cfg.maxTtl            = m_sim.ttl;
+            cfg.biriBiri          = m_ble.biriBiri;
+            cfg.clmMax            = m_ble.clmMax;
+            cfg.mode              = static_cast<RoutingMode>(m_sim.routingMode);
+            m_routingEngine = std::make_unique<AodvNodeEngine>(cfg);
+            break;
+        }
+        case RoutingMode::ZRP: {
+            ZrpNodeEngine::Config zcfg;  // defaults match legacy ZrpConfig
+            m_routingEngine = std::make_unique<ZrpNodeEngine>(zcfg);
+            break;
+        }
+        case RoutingMode::CLUSTER: {
+            ClusterNodeEngine::Config ccfg;
+            AodvNodeEngine::Config acfg;
+            acfg.connIntervalUnits = m_ble.connIntervalUnits;
+            acfg.maxTtl            = m_sim.ttl;
+            acfg.biriBiri          = m_ble.biriBiri;
+            acfg.clmMax            = m_ble.clmMax;
+            // Cluster's data substrate runs in AOMDV mode (matches the
+            // legacy ClusterEngine.Send → s_engine.SendData wiring where
+            // s_engine was initialised in AOMDV mode by routing_comparison.cc).
+            acfg.mode              = RoutingMode::AOMDV;
+            m_routingEngine = std::make_unique<ClusterNodeEngine>(ccfg, acfg);
+            break;
+        }
+        case RoutingMode::DSR:
+        default:
+            m_routingEngine = std::make_unique<DsrNodeEngine>();
+            break;
+        }
+        m_routingEngine->SetTransport(BuildEngineTransport(nodeId));
+        m_routingEngine->onRouteFound =
+            [this](uint32_t dst, const std::vector<uint32_t>& path) {
+                NotifyRouteFound(m_sim.srcNode, dst, path);
+            };
+        m_routingEngine->onDelivery =
+            [this, nodeId](uint32_t pktSize, uint64_t owdUs, uint8_t hops) {
+                if (m_ctx && m_ctx->perPktDeliveryHook)
+                    m_ctx->perPktDeliveryHook(nodeId, pktSize, owdUs, hops);
+            };
+        m_routingEngine->onCiReduce =
+            [this](uint32_t prevHop, uint32_t newCiUnits) {
+                ReduceIncomingLinkCI(prevHop, newCiUnits);
+            };
+
+        // Phase 6d: FLOOD per-hop SimContext stat writes. The legacy
+        // BleNode::HandleFloodReceive (lines ~596-606) writes
+        // hopDelaySumUs/hopDelayCount/hopDelayMinUs/rxCount on every
+        // non-origin receive. With useLegacyDispatch=false on a FLOOD TC,
+        // OnReceive routes through engine.HandlePacket instead, so the
+        // engine has to surface those writes via onPerHop. Engine
+        // already gates the non-origin check; lambda just translates the
+        // tuple into SimContext writes. AODV/AOMDV/ZRP/Cluster/DSR engines
+        // leave onPerHop unset (legacy AODV/etc. didn't write per-hop
+        // accumulators in HandleFloodReceive's branch).
+        m_routingEngine->onPerHop =
+            [this](uint32_t /*nodeId*/, uint64_t hopUs, uint8_t /*hops*/) {
+                if (!m_ctx) return;
+                if (hopUs > 0) {
+                    m_ctx->hopDelaySumUs += hopUs;
+                    m_ctx->hopDelayCount++;
+                    m_ctx->hopDelayMinUs = std::min(m_ctx->hopDelayMinUs, hopUs);
+                }
+                m_ctx->rxCount++;
+            };
+
+        // Phase 6b: ZRP and Cluster have periodic ticks (IARP beacons,
+        // head-advert election) that need a sim-end horizon. Kick them
+        // off here. Other engines have no equivalent setup.
+        if (auto* zrp = dynamic_cast<ZrpNodeEngine*>(m_routingEngine.get()))
+            zrp->StartBeacons(m_sim.simTime);
+        else if (auto* clu = dynamic_cast<ClusterNodeEngine*>(m_routingEngine.get()))
+            clu->StartElection(m_sim.simTime);
+
+        // Wire RoutingManager callbacks to forward into the per-node engine
+        // so existing GetRoutingManager().SendData / ScheduleDiscovery /
+        // hasRoute call sites continue to work without knowing the engine
+        // is per-node now. Phase 6g: useLegacyDispatch flag deleted; callbacks
+        // are always wired (every TU is on per-node dispatch).
+        RoutingCallbacks cb;
+        cb.sendRreq  = [this](uint32_t /*src*/, uint32_t dst) {
+            m_routingEngine->StartDiscovery(dst);
+        };
+        cb.sendData  = [this](uint32_t /*src*/, uint32_t dst, uint32_t seq,
+                               ns3::Ptr<ns3::Packet> pkt, uint32_t srcTxUs) {
+            m_routingEngine->SendData(dst, seq, pkt, srcTxUs);
+        };
+        cb.getNextHop = [this](uint32_t /*src*/, uint32_t dst) -> uint32_t {
+            return m_routingEngine->GetNextHop(dst);
+        };
+        cb.hasRoute  = [this](uint32_t /*src*/, uint32_t dst) -> bool {
+            return m_routingEngine->HasRoute(dst);
+        };
+        m_routingManager.SetCallbacks(std::move(cb));
+    }
+
     void StartApplication() override
     {
         using namespace ns3;
@@ -303,13 +469,15 @@ public:
         PacketSocketAddress local;
         local.SetSingleDevice(GetBleDevice()->GetIfIndex());
         local.SetPhysicalAddress(GetBleDevice()->GetAddress());
-        local.SetProtocol(g_port);  // g_port stays global (shared constant)
+        local.SetProtocol(m_sim.port);
         m_socket->Bind(local);
         m_socket->SetRecvCallback(MakeCallback(&BleNode::OnReceive, this));
 
-        // Keep g_rxSockets in sync for legacy routing helpers (AODV/DSR).
-        if (g_rxSockets.size() <= nodeId) g_rxSockets.resize(nodeId + 1);
-        g_rxSockets[nodeId] = m_socket;
+        // Create the per-node routing engine. Wired up but NOT yet
+        // dispatching from OnReceive — legacy s_engine free-function
+        // path still serves the modular suites until Phase 3c migrates
+        // each suite.
+        CreateRoutingEngine(nodeId);
 
         // Connect BLE MAC trace sources.
         auto dev = GetBleDevice();
@@ -336,7 +504,8 @@ public:
 
         // Source node schedules its own data pump (FLOOD mode only).
         // AODV uses the global SourceTick scheduled by the test suite.
-        if (nodeId == g_srcNode && g_routingMode == RoutingMode::FLOOD)
+        if (nodeId == m_sim.srcNode &&
+            m_sim.routingMode == static_cast<uint32_t>(RoutingMode::FLOOD))
             m_sourceEvent = Simulator::Schedule(
                 Seconds(m_sim.dataStartTime), &BleNode::SourceTick, this);
     }
@@ -353,96 +522,17 @@ public:
 
     // ── Receive path ─────────────────────────────────────────────────────
     // Mirrors bitchat: BLE callback → ConnectionManager.onPacketReceived
-    //   → PacketProcessor.processPacket → MessageHandler dispatch
+    //   → PacketProcessor.processPacket → MessageHandler dispatch.
+    // Phase 6g: receive path always dispatches to the per-node engine
+    // (engine demuxes AppPktType internally and fires onDelivery at dst).
+    // The legacy free-function Handle* dispatch was deleted in 6g.
     void OnReceive(ns3::Ptr<ns3::Socket> socket)
     {
-        uint32_t nodeId = GetNode()->GetId();
         ns3::Ptr<ns3::Packet> pkt;
         while ((pkt = socket->Recv()))
         {
-            if (g_routingMode == RoutingMode::FLOOD)
-            {
-                // ConnectionManager.onPacketReceived → PacketProcessor.processPacket
-                // → MessageHandler.handleFloodData
-                HandleFloodReceive(pkt);
-            }
-            else
-            {
-                // Dispatch AODV/DSR packets by first-byte type discriminator.
-                if (pkt->GetSize() < 1) continue;
-                uint8_t typeByte = 0;
-                pkt->CopyData(&typeByte, 1);
-                switch (static_cast<AppPktType>(typeByte))
-                {
-                    case PKT_AODV_RREQ: HandleAodvRreq(nodeId, pkt); break;
-                    case PKT_AODV_RREP: HandleAodvRrep(nodeId, pkt); break;
-                    case PKT_AODV_RERR: HandleAodvRerr(nodeId, pkt); break;
-                    case PKT_AODV_DATA: HandleAodvData(nodeId, pkt); break;
-                    case PKT_AODV_CI_REDUCE: HandleAodvCiReduce(nodeId, pkt); break;
-                    case PKT_DSR_RREQ:  HandleDsrRreq(nodeId, pkt);  break;
-                    case PKT_DSR_RREP:  HandleDsrRrep(nodeId, pkt);  break;
-                    case PKT_DSR_DATA:  HandleDsrData(nodeId, pkt);  break;
-                    default: break;
-                }
-            }
+            if (m_routingEngine) m_routingEngine->HandlePacket(pkt);
         }
-    }
-
-    // Mirrors bitchat PacketProcessor.handleReceivedPacket for FLOOD type.
-    void HandleFloodReceive(ns3::Ptr<ns3::Packet> packet)
-    {
-        using namespace ns3;
-        uint32_t nodeId = GetNode()->GetId();
-
-        FloodHeader hdr;
-        if (packet->GetSize() < hdr.GetSerializedSize()) return;
-        packet->RemoveHeader(hdr);
-
-        // PacketProcessor dedup (mirrors SecurityManager::isDuplicate).
-        uint64_t uid = (static_cast<uint64_t>(hdr.GetOrigin()) << 32) | hdr.GetSeq();
-        if (!m_packetProcessor.IsNew(uid))
-        {
-            m_packetProcessor.dupDropCount++;
-            return;
-        }
-        m_packetProcessor.recvCount++;
-
-        // Per-hop delay — updates SimContext accumulators.
-        uint64_t nowUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
-        if (hdr.GetLastTxUs() > 0 && nowUs >= hdr.GetLastTxUs())
-        {
-            uint64_t hopUs = nowUs - hdr.GetLastTxUs();
-            m_ctx->hopDelaySumUs += hopUs;
-            m_ctx->hopDelayCount++;
-            m_ctx->hopDelayMinUs = std::min(m_ctx->hopDelayMinUs, hopUs);
-        }
-
-        if (nodeId != hdr.GetOrigin()) m_ctx->rxCount++;
-
-        if (hdr.GetTtl() == 0) { m_packetProcessor.ttlDropCount++; return; }
-
-        if (nodeId == g_dstNode)
-        {
-            uint64_t srcTxUs = hdr.GetSrcTxUs();
-            if (srcTxUs > 0 && nowUs >= srcTxUs)
-            {
-                uint64_t owdUs = nowUs - srcTxUs;
-                m_ctx->dstLatencySumUs   += owdUs;
-                m_ctx->dstHopSum         += hdr.GetHops();
-                m_ctx->dstDeliveredCount++;
-                if (m_ctx->firstDeliveryTimeUs == 0)
-                    m_ctx->firstDeliveryTimeUs = nowUs;
-                if (m_ctx->perPktDeliveryHook)
-                    m_ctx->perPktDeliveryHook(nodeId, packet->GetSize(), owdUs);
-            }
-            if (!g_dstRelay) return;
-        }
-
-        FloodHeader fwd(hdr.GetOrigin(), hdr.GetSeq(),
-                        static_cast<uint8_t>(hdr.GetTtl() - 1),
-                        nodeId, hdr.GetDst(), hdr.GetHops(),
-                        hdr.GetSrcTxUs(), hdr.GetLastTxUs());
-        ForwardToPeers(hdr.GetPrevHop(), packet, fwd);
     }
 
     // ── Send path ────────────────────────────────────────────────────────
@@ -489,7 +579,7 @@ public:
         PacketSocketAddress dst;
         dst.SetSingleDevice(m_bleDevices->Get(fromNode)->GetIfIndex());
         dst.SetPhysicalAddress(m_bleDevices->Get(toNode)->GetAddress());
-        dst.SetProtocol(g_port);
+        dst.SetProtocol(m_sim.port);
 
         int sent = m_socket->SendTo(pkt->Copy(), 0, dst);
         if (sent >= 0)
@@ -529,7 +619,7 @@ public:
             PacketSocketAddress dst;
             dst.SetSingleDevice(m_bleDevices->Get(fromNode)->GetIfIndex());
             dst.SetPhysicalAddress(m_bleDevices->Get(e.toNode)->GetAddress());
-            dst.SetProtocol(g_port);
+            dst.SetProtocol(m_sim.port);
 
             int sent = m_socket->SendTo(e.pkt->Copy(), 0, dst);
             if (sent >= 0) { m_ctx->txCount++; m_fwdCount++; }
@@ -572,16 +662,19 @@ public:
         using namespace ns3;
         if (Simulator::Now().GetSeconds() >= m_sim.simTime) return;
 
-        auto payload = Create<Packet>(m_sim.packetSize + g_gattOverhead);
+        auto payload = Create<Packet>(m_sim.packetSize + m_sim.gattOverhead);
         uint32_t seq   = m_ctx->sourceSeq++;
-        g_sourceSeq    = m_ctx->sourceSeq; // keep legacy global in sync for SuiteConclusion
         uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
 
-        uint64_t uid = (static_cast<uint64_t>(g_srcNode) << 32) | seq;
-        m_packetProcessor.IsNew(uid);
+        // Phase 6g: legacy m_packetProcessor.IsNew(uid) source-side dedup
+        // mark deleted — it primed HandleFloodReceive's dedup gate, which
+        // is gone. Engine's m_seen at the source is left empty by design;
+        // any echoes that flood back to source will be re-broadcast (the
+        // accepted post-Phase-6f wire-counter behavior on high-fan-out
+        // random topologies).
 
-        FloodHeader hdr(g_srcNode, seq, static_cast<uint8_t>(m_sim.ttl),
-                        g_srcNode, g_dstNode, 0, nowUs, nowUs);
+        FloodHeader hdr(m_sim.srcNode, seq, static_cast<uint8_t>(m_sim.ttl),
+                        m_sim.srcNode, m_sim.dstNode, 0, nowUs, nowUs);
         ForwardToPeers(UINT32_MAX, payload, hdr);
 
         m_sourceEvent = Simulator::Schedule(
@@ -596,7 +689,7 @@ public:
 
         // If routing mode requires a route, check hasRoute first.
         if (m_routingManager.GetCallbacks().hasRoute &&
-            !m_routingManager.GetCallbacks().hasRoute(g_srcNode, g_dstNode))
+            !m_routingManager.GetCallbacks().hasRoute(m_sim.srcNode, m_sim.dstNode))
         {
             // Retry after one CI.
             Simulator::Schedule(Seconds(m_ble.connIntervalUnits * 1.25e-3),
@@ -604,16 +697,14 @@ public:
             return;
         }
 
-        auto payload = Create<Packet>(m_sim.packetSize + g_gattOverhead);
+        auto payload = Create<Packet>(m_sim.packetSize + m_sim.gattOverhead);
         uint32_t seq   = m_ctx->sourceSeq++;
-        g_sourceSeq    = m_ctx->sourceSeq;
-        g_sduSentCount = m_ctx->sourceSeq;
         uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
 
-        m_routingManager.SendData(g_srcNode, g_dstNode, seq, payload, nowUs);
+        m_routingManager.SendData(m_sim.srcNode, m_sim.dstNode, seq, payload, nowUs);
 
         m_sourceEvent = Simulator::Schedule(
-            g_sourceInterval, &BleNode::SourceTickWithRouteWait, this);
+            m_sim.sourceInterval, &BleNode::SourceTickWithRouteWait, this);
     }
 
     // Extra flow tick.
@@ -633,7 +724,7 @@ public:
             return;
         }
 
-        auto payload = Create<Packet>(m_sim.packetSize + g_gattOverhead);
+        auto payload = Create<Packet>(m_sim.packetSize + m_sim.gattOverhead);
         uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
         m_routingManager.SendData(f.src, f.dst, f.seq++, payload, nowUs);
 
@@ -648,11 +739,39 @@ public:
     }
 
     // ── BLE MAC trace callbacks ──────────────────────────────────────────
-    void OnMacTx    (ns3::Ptr<const ns3::Packet>) { m_macTx++;     g_nodeBleMacTx    [GetNode()->GetId()]++; }
-    void OnMacTxDrop(ns3::Ptr<const ns3::Packet>) { m_macTxDrop++; g_nodeBleMacTxDrop[GetNode()->GetId()]++; }
-    void OnMacRx    (ns3::Ptr<const ns3::Packet>) { m_macRx++;     g_nodeBleMacRx    [GetNode()->GetId()]++; }
-    void OnMacRxErr (ns3::Ptr<const ns3::Packet>) { m_macRxErr++;  g_nodeBleMacRxErr [GetNode()->GetId()]++; }
-    void OnTxWinSkip(ns3::Ptr<const BleNetDevice>){ m_txWinSkip++; g_nodeTxWinSkip   [GetNode()->GetId()]++; }
+    // Phase 6g: legacy g_nodeBleMac*/g_nodeTxWinSkip mirror writes deleted.
+    // SimContext (m_ctx->nodeBleMac*/nodeTxWinSkip) is the live source of
+    // truth for per-node MAC counters.
+    void OnMacTx    (ns3::Ptr<const ns3::Packet>)
+    {
+        m_macTx++;
+        uint32_t id = GetNode()->GetId();
+        if (id < m_ctx->nodeBleMacTx.size())     m_ctx->nodeBleMacTx[id]++;
+    }
+    void OnMacTxDrop(ns3::Ptr<const ns3::Packet>)
+    {
+        m_macTxDrop++;
+        uint32_t id = GetNode()->GetId();
+        if (id < m_ctx->nodeBleMacTxDrop.size()) m_ctx->nodeBleMacTxDrop[id]++;
+    }
+    void OnMacRx    (ns3::Ptr<const ns3::Packet>)
+    {
+        m_macRx++;
+        uint32_t id = GetNode()->GetId();
+        if (id < m_ctx->nodeBleMacRx.size())     m_ctx->nodeBleMacRx[id]++;
+    }
+    void OnMacRxErr (ns3::Ptr<const ns3::Packet>)
+    {
+        m_macRxErr++;
+        uint32_t id = GetNode()->GetId();
+        if (id < m_ctx->nodeBleMacRxErr.size())  m_ctx->nodeBleMacRxErr[id]++;
+    }
+    void OnTxWinSkip(ns3::Ptr<const BleNetDevice>)
+    {
+        m_txWinSkip++;
+        uint32_t id = GetNode()->GetId();
+        if (id < m_ctx->nodeTxWinSkip.size())    m_ctx->nodeTxWinSkip[id]++;
+    }
 
     // ── Sub-managers ──────────────────────────────────────────────────────
     ConnectionManager m_connManager;
@@ -672,6 +791,11 @@ public:
     ns3::Ptr<ns3::BleHciHost> m_hciHost;
     std::deque<RelayEntry>    m_relayBuffer;
     bool                      m_relayDrainPending = false;
+
+    // ── Per-node routing engine (Phase 3b: created in StartApplication;
+    // not yet wired into OnReceive — legacy free-function dispatch still
+    // serves the modular suites until Phase 3c per-suite migration). ──
+    std::unique_ptr<RoutingEngine> m_routingEngine;
 
     // ── Timers ────────────────────────────────────────────────────────────
     ns3::EventId m_keepaliveEvent;

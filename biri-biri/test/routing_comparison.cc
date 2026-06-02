@@ -6,7 +6,12 @@
 // Build:  ./ns3 build biri-biri/test/routing_comparison
 // Run:    ./build/scratch/biri-biri/test/ns3-dev-routing_comparison-optimized --group=1 --seed=1
 //
-// NO dependency on ble-common.h — uses AodvEngine directly.
+// NO dependency on ble-common.h — uses per-node engines directly.
+//
+// Phase 6f: BLE_LEGACY_MIRROR_GLOBALS no longer defined. Pre-6c the
+// sendRoutedHop pattern read g_rxSockets[from]; 6c migrated to
+// per-node BleNode + RoutingManager and dropped sendRoutedHop. The
+// BleNode.h mirror writes are now gated out for this TU.
 
 #include "ns3/core-module.h"
 #include "ns3/network-module.h"
@@ -19,9 +24,11 @@
 
 #include "../src/protocol/AodvRouting.h"
 #include "../src/protocol/FloodRouting.h"
-#include "../src/protocol/AomdvAdapter.h"
-#include "../src/protocol/ZrpRouting.h"
-#include "../src/protocol/ClusterRouting.h"
+// Phase 6f: AomdvAdapter.h / ZrpRouting.h / ClusterRouting.h includes
+// removed — they declared the legacy AodvEngine adapter +
+// ZrpEngine / ClusterEngine that the 6c migration replaced with per-node
+// AodvNodeEngine + ZrpNodeEngine + ClusterNodeEngine inside BleNode::
+// CreateRoutingEngine. Zero remaining references in this TU.
 #include "../src/model/BleConfig.h"
 #include "../src/model/SimConfig.h"
 #include "../src/model/SimContext.h"
@@ -32,22 +39,11 @@
 
 using namespace ns3;
 
-// ── Globals required by BleNode.h ────────────────────────────────────────
-uint32_t g_srcNode       = 0;
-uint32_t g_dstNode       = 49;
-bool     g_dstRelay      = false;
-uint16_t g_port          = 5000;
-RoutingMode g_routingMode = RoutingMode::AOMDV;
-Time     g_sourceInterval = MicroSeconds(100);
-uint32_t g_sourceSeq     = 0;
-uint32_t g_sduSentCount  = 0;
-uint32_t g_gattOverhead  = 7;
-std::vector<Ptr<Socket>> g_rxSockets;
-std::vector<uint32_t> g_nodeBleMacTx;
-std::vector<uint32_t> g_nodeBleMacTxDrop;
-std::vector<uint32_t> g_nodeBleMacRx;
-std::vector<uint32_t> g_nodeBleMacRxErr;
-std::vector<uint32_t> g_nodeTxWinSkip;
+// Phase 6f: legacy mirror globals (g_sourceSeq, g_sduSentCount,
+// g_rxSockets, g_nodeBleMac*, g_nodeTxWinSkip) deleted. With
+// BLE_LEGACY_MIRROR_GLOBALS no longer defined, BleNode.h's mirror
+// writes are gated out. SimContext (s_ctx) is the live source-of-truth
+// for sourceSeq, sduSentCount, nodeTxWinSkip, etc.
 
 static constexpr int RELAY_MAX_RETRIES = 7;
 struct RelayEntry {
@@ -61,9 +57,15 @@ struct RelayEntry {
 static NodeContainer       s_nodes;
 static NetDeviceContainer  s_bleDevices;
 static std::shared_ptr<SimContext> s_ctx;
-static AodvEngine          s_engine;
-static ZrpEngine           s_zrp;
-static ClusterEngine       s_cluster;
+// Phase 6c: legacy s_engine / s_zrp / s_cluster removed. Per-node engines
+// (AodvNodeEngine / ZrpNodeEngine / ClusterNodeEngine) are owned by each
+// BleNode and dispatch via BleNode::OnReceive → m_routingEngine->HandlePacket.
+// Per-flow result accumulators replace the old s_engine.deliveredCount
+// path — populated by the RunSingle's perPktDeliveryHook.
+static uint64_t s_rcDeliveredCount = 0;
+static uint64_t s_rcLatencySumUs   = 0;
+static BleConfig           s_ble;
+static SimConfig           s_sim;
 
 static uint32_t s_nNodes     = 50;
 static double   s_simTime    = 30.0;
@@ -75,25 +77,26 @@ static double   s_linkRange  = 70.0;
 static double   s_areaSize   = 100.0;
 static double   s_dataStartTime = 5.0;
 
-// Forward declarations for HandleAodv* (called by BleNode::OnReceive)
-static void HandleAodvRreq(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvRrep(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvRerr(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvCiReduce(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleDsrRreq(uint32_t, Ptr<Packet>) {}
-static void HandleDsrRrep(uint32_t, Ptr<Packet>) {}
-static void HandleDsrData(uint32_t, Ptr<Packet>) {}
+// Phase 6g: legacy Handle* forward decls + empty bodies deleted along
+// with BleNode.h's legacy dispatch branch.
+
+// Phase 6c per-flow delivery accumulator. Replaces the legacy
+// s_engine.deliveredCount / s_engine.latencySumUs reads in the result-print.
+// Wired into SimContext::perPktDeliveryHook in RunSingle. All routing modes
+// fire it via the per-node engine's onDelivery → BleNode → SimContext hook
+// chain. Filter on nodeId==s_sim.dstNode mirrors the legacy
+// AodvEngine.onDelivery's selfNodeId==dst guard.
+static void RoutingComparisonDeliveryHook(uint32_t nodeId, uint32_t /*pktSize*/,
+                                          uint64_t owdUs, uint8_t /*hops*/)
+{
+    if (nodeId == s_sim.dstNode) {
+        s_rcDeliveredCount++;
+        s_rcLatencySumUs += owdUs;
+    }
+}
 
 #include "../src/mesh/BleNode.h"
 #include "../src/mesh/ConnectionManager.h"
-
-// ── AODV dispatch → AodvEngine ───────────────────────────────────────────
-static void HandleAodvRreq(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleRreq(nodeId, pkt); }
-static void HandleAodvRrep(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleRrep(nodeId, pkt); }
-static void HandleAodvRerr(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleRerr(nodeId, pkt); }
-static void HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleData(nodeId, pkt); }
-static void HandleAodvCiReduce(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleCiReduce(nodeId, pkt); }
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -103,43 +106,11 @@ static uint32_t CountPeers(uint32_t nodeId)
     return bbm->GetAllLinkManagers().size();
 }
 
-static std::vector<uint32_t> GetConnectedPeers(uint32_t nodeId)
-{
-    std::vector<uint32_t> peers;
-    auto bbm = DynamicCast<BleNetDevice>(s_bleDevices.Get(nodeId))->GetBBManager();
-    for (uint32_t j = 0; j < s_nNodes; ++j) {
-        if (j == nodeId) continue;
-        Mac16Address addr = Mac16Address::ConvertFrom(s_bleDevices.Get(j)->GetAddress());
-        if (bbm->LinkExists(addr)) peers.push_back(j);
-    }
-    return peers;
-}
-
-static void SendUnicastLocal(uint32_t from, uint32_t to, Ptr<Packet> pkt)
-{
-    if (from >= g_rxSockets.size() || !g_rxSockets[from]) return;
-    PacketSocketAddress dst;
-    dst.SetSingleDevice(s_bleDevices.Get(from)->GetIfIndex());
-    dst.SetPhysicalAddress(s_bleDevices.Get(to)->GetAddress());
-    dst.SetProtocol(g_port);
-    g_rxSockets[from]->SendTo(pkt->Copy(), 0, dst);
-    s_ctx->txCount++;
-}
-
-static void BroadcastLocal(uint32_t from, uint32_t exclude, Ptr<Packet> pkt)
-{
-    auto bbm = DynamicCast<BleNetDevice>(s_bleDevices.Get(from))->GetBBManager();
-    for (uint32_t j = 0; j < s_nNodes; ++j) {
-        if (j == from || j == exclude) continue;
-        Mac16Address addr = Mac16Address::ConvertFrom(s_bleDevices.Get(j)->GetAddress());
-        if (!bbm->LinkExists(addr)) continue;
-        PacketSocketAddress dst;
-        dst.SetSingleDevice(s_bleDevices.Get(from)->GetIfIndex());
-        dst.SetPhysicalAddress(s_bleDevices.Get(j)->GetAddress());
-        dst.SetProtocol(g_port);
-        g_rxSockets[from]->SendTo(pkt->Copy(), 0, dst);
-    }
-}
+// Phase 6f: deleted GetConnectedPeers / SendUnicastLocal / BroadcastLocal —
+// previously read g_rxSockets / s_bleDevices to dispatch ZRP/Cluster control
+// packets. The 6c per-node engine migration replaced those call sites with
+// BleNode::GetInstance(...)->GetRoutingManager() + per-node engine
+// HandlePacket; the helpers had zero callers post-6c.
 
 // ── Dynamic link creation (range-based, slot-aware) ──────────────────────
 
@@ -228,16 +199,25 @@ static void CreditSourceTickRC()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime - 2.0) return;
 
-    if (!s_engine.HasRoute(g_srcNode, g_dstNode)) {
+    auto* srcApp = BleNode::GetInstance(s_sim.srcNode);
+    if (!srcApp) {
+        Simulator::Schedule(MilliSeconds(10), &CreditSourceTickRC);
+        return;
+    }
+    auto& rm = srcApp->GetRoutingManager();
+    if (!rm.GetCallbacks().hasRoute ||
+        !rm.GetCallbacks().hasRoute(s_sim.srcNode, s_sim.dstNode)) {
         Simulator::Schedule(MilliSeconds(100), &CreditSourceTickRC);
         return;
     }
-    uint32_t nextHop = s_engine.GetNextHop(g_srcNode, g_dstNode);
+    uint32_t nextHop = rm.GetCallbacks().getNextHop
+                         ? rm.GetCallbacks().getNextHop(s_sim.srcNode, s_sim.dstNode)
+                         : UINT32_MAX;
     if (nextHop == UINT32_MAX) {
         Simulator::Schedule(MilliSeconds(10), &CreditSourceTickRC);
         return;
     }
-    Ptr<BleNetDevice> dev = DynamicCast<BleNetDevice>(s_bleDevices.Get(g_srcNode));
+    Ptr<BleNetDevice> dev = DynamicCast<BleNetDevice>(s_bleDevices.Get(s_sim.srcNode));
     Mac16Address nhAddr = Mac16Address::ConvertFrom(s_bleDevices.Get(nextHop)->GetAddress());
     Ptr<BleLinkManager> lm = dev->GetBBManager()->GetLinkManager(nhAddr);
     if (!lm) {
@@ -251,46 +231,18 @@ static void CreditSourceTickRC()
         return;
     }
 
-    Ptr<Packet> payload = Create<Packet>(s_packetSize + g_gattOverhead);
-    uint32_t seq = g_sourceSeq++;
+    Ptr<Packet> payload = Create<Packet>(s_packetSize + s_sim.gattOverhead);
+    uint32_t seq = s_ctx->sourceSeq++;
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
-    g_sduSentCount++;
-    s_engine.SendData(g_srcNode, g_dstNode, seq, payload, nowUs);
+    s_ctx->sduSentCount++;
+    rm.SendData(s_sim.srcNode, s_sim.dstNode, seq, payload, nowUs);
     Simulator::ScheduleNow(&CreditSourceTickRC);
 }
 
-// ── InitEngine ───────────────────────────────────────────────────────────
-
-static void InitEngine(uint32_t routingMode)
-{
-    AodvEngine::Config cfg;
-    cfg.nNodes             = s_nNodes;
-    cfg.connIntervalUnits  = s_ciUnits;
-    cfg.maxTtl             = 50;
-    cfg.mode               = RoutingMode::AOMDV;
-
-    AodvTransport tx;
-    tx.sendRoutedHop = [](uint32_t from, uint32_t to, Ptr<Packet> pkt) {
-        SendUnicastLocal(from, to, pkt);
-    };
-    tx.broadcastControl = [](uint32_t from, uint32_t exclude, Ptr<Packet> pkt) {
-        BroadcastLocal(from, exclude, pkt);
-    };
-    tx.isConnected = [](uint32_t nodeId, uint32_t peerId) -> bool {
-        if (peerId >= s_nNodes) return false;
-        auto bbm = DynamicCast<BleNetDevice>(s_bleDevices.Get(nodeId))->GetBBManager();
-        Mac16Address addr = Mac16Address::ConvertFrom(s_bleDevices.Get(peerId)->GetAddress());
-        return bbm->LinkExists(addr);
-    };
-    tx.seenInsert = [](uint32_t, uint64_t) -> bool { return true; };
-
-    s_engine.Init(cfg, tx);
-    s_engine.onDelivery = [](uint32_t nodeId, uint32_t pktSize, uint64_t owdUs) {
-        if (s_ctx->perPktDeliveryHook)
-            s_ctx->perPktDeliveryHook(nodeId, pktSize, owdUs);
-        if (s_ctx->earlyStop) Simulator::Stop(MilliSeconds(1));
-    };
-}
+// (InitEngine + s_engine/s_zrp/s_cluster setup removed in Phase 6c —
+// per-node engines owned by BleNode handle everything now. ZRP's IARP
+// beacons and Cluster's head-advert ticks auto-start in
+// BleNode::CreateRoutingEngine via dynamic_cast on the engine type.)
 
 // ── RunConfig ────────────────────────────────────────────────────────────
 
@@ -307,17 +259,13 @@ static void RunSingle(const RunConfig& rc, uint32_t rngRun)
     // Reset
     s_nodes = NodeContainer();
     s_bleDevices = NetDeviceContainer();
-    g_rxSockets.clear();
-    g_sourceSeq = 0;
-    g_sduSentCount = 0;
-    s_engine = AodvEngine();
-    s_zrp = ZrpEngine();
-    s_cluster = ClusterEngine();
+    s_rcDeliveredCount = 0;
+    s_rcLatencySumUs   = 0;
 
     s_nNodes = 50;
     s_maxPeers = rc.maxPeers;
-    g_srcNode = 0;
-    g_dstNode = 49;
+    s_sim.srcNode = 0;
+    s_sim.dstNode = 49;
 
     // Compute txWindowMs from slot step
     uint32_t ciUs = s_ciUnits * 1250;
@@ -331,11 +279,20 @@ static void RunSingle(const RunConfig& rc, uint32_t rngRun)
     }
     s_txWindowMs = (dynSlotStep - 250) / 1000.0;
 
-    // Set routing mode for BleNode
+    // Phase 6c: route the BleNode factory to the correct per-node engine.
+    // 0=Flood / 1=AODV / 4=ZRP / 5=Cluster map directly to RoutingMode.
+    // Cluster's data substrate (an internal AodvNodeEngine in AOMDV mode)
+    // is created automatically by the factory.
     if (rc.routingMode == 0)
-        g_routingMode = RoutingMode::FLOOD;
+        s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD);
+    else if (rc.routingMode == 1)
+        s_sim.routingMode = static_cast<uint32_t>(RoutingMode::AOMDV);
+    else if (rc.routingMode == 4)
+        s_sim.routingMode = static_cast<uint32_t>(RoutingMode::ZRP);
+    else if (rc.routingMode == 5)
+        s_sim.routingMode = static_cast<uint32_t>(RoutingMode::CLUSTER);
     else
-        g_routingMode = RoutingMode::AOMDV;
+        s_sim.routingMode = static_cast<uint32_t>(RoutingMode::AOMDV);
 
     RngSeedManager::SetSeed(30624700);
     RngSeedManager::SetRun(rngRun);
@@ -370,103 +327,83 @@ static void RunSingle(const RunConfig& rc, uint32_t rngRun)
 
     PacketSocketHelper psh;
     psh.Install(s_nodes);
-    g_rxSockets.resize(s_nNodes);
 
     // SimContext
     s_ctx = std::make_shared<SimContext>();
     s_ctx->AllocNodeVectors(s_nNodes);
     s_ctx->earlyStop = (s_simTime <= 15.0);
-    g_nodeBleMacTx.assign(s_nNodes, 0);
-    g_nodeBleMacTxDrop.assign(s_nNodes, 0);
-    g_nodeBleMacRx.assign(s_nNodes, 0);
-    g_nodeBleMacRxErr.assign(s_nNodes, 0);
-    g_nodeTxWinSkip.assign(s_nNodes, 0);
+    // Phase 6c: per-flow delivery accumulator hook. Per-node engines fire
+    // onDelivery → BleNode forwards into SimContext::perPktDeliveryHook
+    // for every routing mode (FLOOD via FloodNodeEngine; AODV via
+    // AodvNodeEngine; ZRP/Cluster via their per-node engines).
+    s_ctx->perPktDeliveryHook = &RoutingComparisonDeliveryHook;
 
-    // Init routing engine (for AODV/ZRP/Cluster)
-    if (rc.routingMode != 0)
-        InitEngine(rc.routingMode);
+    // Phase 6c: legacy InitEngine() removed. Per-node engines self-instantiate
+    // in BleNode::CreateRoutingEngine() at StartApplication time. ZRP IARP
+    // beacons + Cluster head-advert ticks auto-start there via dynamic_cast.
 
     // BleConfig/SimConfig
-    BleConfig ble;
-    ble.connIntervalUnits = s_ciUnits;
-    ble.maxConn = s_maxPeers;
-    ble.noLoss = true;
-    ble.txWindowMs = s_txWindowMs;
+    s_ble.connIntervalUnits = s_ciUnits;
+    s_ble.maxConn = s_maxPeers;
+    s_ble.noLoss = true;
+    s_ble.txWindowMs = s_txWindowMs;
 
-    SimConfig sim;
-    sim.nNodes = s_nNodes;
-    sim.simTime = s_simTime;
-    sim.packetSize = s_packetSize;
-    sim.ttl = 50;
-    sim.routingMode = (rc.routingMode <= 3) ? rc.routingMode : 2;
-    sim.dataStartTime = s_dataStartTime;
-    sim.linkRange = s_linkRange;
+    s_sim.nNodes = s_nNodes;
+    s_sim.simTime = s_simTime;
+    s_sim.packetSize = s_packetSize;
+    s_sim.ttl = 50;
+    // Note: routingMode already set above; FLOOD/AOMDV cast preserved.
+    s_sim.dataStartTime = s_dataStartTime;
+    s_sim.linkRange = s_linkRange;
 
-    g_sourceInterval = MicroSeconds(static_cast<uint64_t>(s_ciUnits * 1250));
+    s_sim.sourceInterval = MicroSeconds(static_cast<uint64_t>(s_ciUnits * 1250));
 
-    // Install BleNode on each node
+    // Install BleNode on each node. Per-node engines wire their own
+    // RoutingManager callbacks via BleNode::CreateRoutingEngine.
     for (uint32_t i = 0; i < s_nNodes; ++i) {
         auto app = CreateObject<BleNode>();
-        app->Configure(ble, sim, s_ctx, s_bleDevices, s_nodes);
-        if (rc.routingMode != 0)
-            app->SetRoutingCallbacks(AomdvAdapter::MakeEngineCallbacks(s_engine));
+        app->Configure(s_ble, s_sim, s_ctx, s_bleDevices, s_nodes);
         s_nodes.Get(i)->AddApplication(app);
         app->SetStartTime(Seconds(0.0));
         app->SetStopTime(Seconds(s_simTime + 0.5));
     }
-    if (rc.routingMode != 0) {
-        s_engine.onRouteFound = [](uint32_t src, uint32_t dst,
-                                   const std::vector<uint32_t>& path) {
-            auto* node = BleNode::GetInstance(src);
-            if (node) node->NotifyRouteFound(src, dst, path);
-        };
-    }
 
-    // ZRP init
-    if (rc.routingMode == 4) {
-        ZrpCallbacks zcb;
-        zcb.sendUnicast = [](uint32_t from, uint32_t to, Ptr<Packet> p) { SendUnicastLocal(from, to, p); };
-        zcb.broadcast = [](uint32_t from, uint32_t excl, Ptr<Packet> p) { BroadcastLocal(from, excl, p); };
-        zcb.getPeers = [](uint32_t nodeId) { return GetConnectedPeers(nodeId); };
-        zcb.sendDataHop = [](uint32_t from, uint32_t nh, Ptr<Packet> p) { SendUnicastLocal(from, nh, p); };
-        s_zrp.Init(s_nNodes, ZrpConfig{}, zcb);
-    }
-
-    // Cluster init
-    if (rc.routingMode == 5) {
-        ClusterCallbacks ccb;
-        ccb.sendUnicast = [](uint32_t from, uint32_t to, Ptr<Packet> p) { SendUnicastLocal(from, to, p); };
-        ccb.broadcast = [](uint32_t from, uint32_t excl, Ptr<Packet> p) { BroadcastLocal(from, excl, p); };
-        ccb.getPeers = [](uint32_t nodeId) { return GetConnectedPeers(nodeId); };
-        ccb.sendDataHop = [](uint32_t from, uint32_t nh, Ptr<Packet> p) { SendUnicastLocal(from, nh, p); };
-        ccb.sendRreq = [](uint32_t src, uint32_t dst) { s_engine.SendRreq(src, dst); };
-        ccb.sendData = [](uint32_t src, uint32_t dst, uint32_t seq,
-                          Ptr<Packet> p, uint32_t txUs) {
-            s_engine.SendData(src, dst, seq, p, txUs);
-        };
-        s_cluster.Init(s_nNodes, ClusterConfig{}, ccb);
-    }
+    // Phase 6c: ZRP IARP beacons + Cluster head-advert ticks auto-start in
+    // BleNode::CreateRoutingEngine via dynamic_cast post-SetTransport. The
+    // legacy s_zrp.StartBeacons / s_cluster.StartElection one-shot calls
+    // were N-indexed and ran from the suite scope; per-node ticks live with
+    // the engine instance.
 
     // Dynamic link creation
     Simulator::Schedule(Seconds(0.5), &TryCreateDynamicLinks);
 
-    // Route discovery
-    if (rc.routingMode == 0) {
-        // Flood: no discovery needed
-    } else if (rc.routingMode == 4) {
-        Simulator::Schedule(Seconds(0.7), []() { s_zrp.StartBeacons(s_nNodes, s_simTime); });
-        Simulator::Schedule(Seconds(2.0), []() { s_zrp.SendIerp(g_srcNode, g_dstNode); });
-    } else if (rc.routingMode == 5) {
-        Simulator::Schedule(Seconds(0.7), []() { s_cluster.StartElection(s_nNodes, s_simTime); });
-        Simulator::Schedule(Seconds(2.0), []() { s_engine.SendRreq(g_srcNode, g_dstNode); });
-    } else {
-        Simulator::Schedule(Seconds(0.7), []() { s_engine.SendRreq(g_srcNode, g_dstNode); });
+    // Route discovery. Phase 6c: per-node engine on the source initiates
+    // discovery via RoutingManager.StartDiscovery → engine.StartDiscovery.
+    // - AODV: StartDiscovery → SendRreq
+    // - ZRP:  StartDiscovery → SendIerp (IARP beacons already running per
+    //         CreateRoutingEngine's dynamic_cast hook)
+    // - Cluster: StartDiscovery → AODV substrate's SendRreq (head-advert
+    //            election already running per CreateRoutingEngine)
+    if (rc.routingMode != 0) {
+        Simulator::Schedule(Seconds(2.0), []() {
+            auto* src = BleNode::GetInstance(s_sim.srcNode);
+            if (src) src->GetRoutingManager().StartDiscovery(s_sim.srcNode, s_sim.dstNode);
+        });
     }
 
     // Data source
     if (rc.routingMode == 0) {
-        auto srcApp = DynamicCast<BleNode>(s_nodes.Get(g_srcNode)->GetApplication(0));
-        srcApp->ScheduleSourceWithRouteWait(s_dataStartTime);
+        // Phase 6f-finalized: FLOOD relies on BleNode's auto-scheduled
+        // SourceTick (BleNode.h:531-534), which fires at dataStartTime
+        // for any BleNode where `nodeId == srcNode && routingMode == FLOOD`.
+        // The pre-6f-continue manual `srcApp->ScheduleSourceWithRouteWait`
+        // double-scheduled the source — both auto-SourceTick and manual
+        // SourceTickWithRouteWait fired in parallel, both incrementing
+        // m_ctx->sourceSeq++. Pre-6c this was masked because m_cb.sendData
+        // was unset (useLegacyDispatch=true), so the manual chain was a
+        // silent no-op. 6f-continue's useLegacyDispatch=false flip unmasked
+        // the bug. Removing the manual schedule leaves auto-SourceTick as
+        // the sole source path for FLOOD.
     } else {
         Simulator::Schedule(Seconds(s_dataStartTime), &CreditSourceTickRC);
     }
@@ -476,21 +413,23 @@ static void RunSingle(const RunConfig& rc, uint32_t rngRun)
     Simulator::Run();
     Simulator::Destroy();
 
-    // Results
+    // Results. Per-flow delivery counts come from the accumulator
+    // (s_rcDeliveredCount / s_rcLatencySumUs) populated by
+    // RoutingComparisonDeliveryHook via SimContext::perPktDeliveryHook —
+    // every routing mode goes through the per-node engine's onDelivery
+    // hook (FloodNodeEngine for FLOOD, AodvNodeEngine for AODV, etc.).
     double dataDurS = std::max(0.01, s_simTime - s_dataStartTime - 2.0);
-    uint32_t delivered = s_engine.deliveredCount;
-    if (rc.routingMode == 0) delivered = s_ctx->dstDeliveredCount;
-    uint32_t sent = g_sduSentCount > 0 ? g_sduSentCount : g_sourceSeq;
+    uint32_t delivered = static_cast<uint32_t>(s_rcDeliveredCount);
+    uint32_t sent = (s_ctx->sduSentCount > 0)
+                    ? s_ctx->sduSentCount : s_ctx->sourceSeq;
     double pdr = (sent > 0) ? 100.0 * delivered / sent : 0.0;
-    double avgOwdMs = 0.0;
-    if (rc.routingMode == 0 && s_ctx->dstDeliveredCount > 0)
-        avgOwdMs = static_cast<double>(s_ctx->dstLatencySumUs) / s_ctx->dstDeliveredCount / 1000.0;
-    else if (s_engine.deliveredCount > 0)
-        avgOwdMs = static_cast<double>(s_engine.latencySumUs) / s_engine.deliveredCount / 1000.0;
+    double avgOwdMs = (delivered > 0)
+                      ? static_cast<double>(s_rcLatencySumUs) / delivered / 1000.0
+                      : 0.0;
     double tputKbps = static_cast<double>(delivered) * s_packetSize * 8.0 / 1000.0 / dataDurS;
 
     uint64_t totalSkip = 0;
-    for (uint32_t i = 0; i < s_nNodes; ++i) totalSkip += g_nodeTxWinSkip[i];
+    for (uint32_t i = 0; i < s_nNodes; ++i) totalSkip += s_ctx->nodeTxWinSkip[i];
 
     std::cout << "RESULT"
               << " routing=" << rc.name

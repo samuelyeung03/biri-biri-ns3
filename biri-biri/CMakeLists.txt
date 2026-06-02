@@ -4,11 +4,20 @@
 set(biri_biri_prefix scratch_biri-biri_)
 set(biri_biri_outdir ${CMAKE_OUTPUT_DIRECTORY}/scratch/biri-biri)
 
+# Per-node routing engines (the Phase 1-6 structural refactor result).
+# Phase 5 deleted the legacy N-node AodvEngine.cc — all routing flows
+# through these per-node implementations now.
+set(biri_biri_routing_srcs
+  src/protocol/AodvNodeEngine.cc
+  src/protocol/ZrpNodeEngine.cc
+  src/protocol/ClusterNodeEngine.cc
+)
+
 # ── test/suite.cc ────────────────────────────────────────────────────────
 build_exec(
   EXECNAME test_suite
   EXECNAME_PREFIX ${biri_biri_prefix}
-  SOURCE_FILES test/suite.cc src/protocol/AodvEngine.cc
+  SOURCE_FILES test/suite.cc ${biri_biri_routing_srcs}
   LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
   EXECUTABLE_DIRECTORY_PATH ${biri_biri_outdir}/test
 )
@@ -17,7 +26,7 @@ build_exec(
 build_exec(
   EXECNAME routing_comparison
   EXECNAME_PREFIX ${biri_biri_prefix}
-  SOURCE_FILES test/routing_comparison.cc src/protocol/AodvEngine.cc
+  SOURCE_FILES test/routing_comparison.cc ${biri_biri_routing_srcs}
   LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
   EXECUTABLE_DIRECTORY_PATH ${biri_biri_outdir}/test
 )
@@ -26,7 +35,7 @@ build_exec(
 build_exec(
   EXECNAME my_ble_test
   EXECNAME_PREFIX ${biri_biri_prefix}
-  SOURCE_FILES test/my-ble-test.cc
+  SOURCE_FILES test/my-ble-test.cc src/protocol/AodvNodeEngine.cc src/protocol/ZrpNodeEngine.cc src/protocol/ClusterNodeEngine.cc
   LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
   EXECUTABLE_DIRECTORY_PATH ${biri_biri_outdir}/test
 )
@@ -35,7 +44,7 @@ build_exec(
 build_exec(
   EXECNAME ble_suite_rtc
   EXECNAME_PREFIX ${biri_biri_prefix}
-  SOURCE_FILES test/ble-suite-rtc.cc src/protocol/AodvEngine.cc
+  SOURCE_FILES test/ble-suite-rtc.cc ${biri_biri_routing_srcs}
   LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
   EXECUTABLE_DIRECTORY_PATH ${biri_biri_outdir}/test
 )
@@ -44,7 +53,7 @@ build_exec(
 build_exec(
   EXECNAME ble_suite2
   EXECNAME_PREFIX ${biri_biri_prefix}
-  SOURCE_FILES test/ble-suite2.cc src/protocol/AodvEngine.cc
+  SOURCE_FILES test/ble-suite2.cc ${biri_biri_routing_srcs}
   LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
   EXECUTABLE_DIRECTORY_PATH ${biri_biri_outdir}/test
 )
@@ -53,7 +62,7 @@ build_exec(
 build_exec(
   EXECNAME ble_suite3
   EXECNAME_PREFIX ${biri_biri_prefix}
-  SOURCE_FILES test/ble-suite3.cc src/protocol/AodvEngine.cc
+  SOURCE_FILES test/ble-suite3.cc ${biri_biri_routing_srcs}
   LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
   EXECUTABLE_DIRECTORY_PATH ${biri_biri_outdir}/test
 )
@@ -62,7 +71,7 @@ build_exec(
 build_exec(
   EXECNAME ble_suite4
   EXECNAME_PREFIX ${biri_biri_prefix}
-  SOURCE_FILES test/ble-suite4.cc src/protocol/AodvEngine.cc
+  SOURCE_FILES test/ble-suite4.cc ${biri_biri_routing_srcs}
   LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
   EXECUTABLE_DIRECTORY_PATH ${biri_biri_outdir}/test
 )
@@ -71,7 +80,7 @@ build_exec(
 build_exec(
   EXECNAME ble_3hop_test
   EXECNAME_PREFIX ${biri_biri_prefix}
-  SOURCE_FILES test/ble-3hop-test.cc src/protocol/AodvEngine.cc
+  SOURCE_FILES test/ble-3hop-test.cc ${biri_biri_routing_srcs}
   LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
   EXECUTABLE_DIRECTORY_PATH ${biri_biri_outdir}/test
 )
@@ -80,7 +89,7 @@ build_exec(
 build_exec(
   EXECNAME ble_topo_test
   EXECNAME_PREFIX ${biri_biri_prefix}
-  SOURCE_FILES test/ble-topo-test.cc src/protocol/AodvEngine.cc
+  SOURCE_FILES test/ble-topo-test.cc ${biri_biri_routing_srcs}
   LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
   EXECUTABLE_DIRECTORY_PATH ${biri_biri_outdir}/test
 )

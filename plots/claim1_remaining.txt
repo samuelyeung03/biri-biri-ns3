@@ -1,0 +1,60 @@
+RESULT routing=AODV maxPeers=3 ci=24 seed=1 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=3 ci=24 seed=2 pdr=19.6 owd_ms=13880.9 tput_kbps=10.4 tx=759 rx=149 links=76 skip=3582
+RESULT routing=AODV maxPeers=3 ci=24 seed=3 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=3 ci=24 seed=4 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=3 ci=24 seed=5 pdr=0.0 owd_ms=0.0 tput_kbps=0.0 tx=0 rx=0 links=76 skip=1184
+RESULT routing=AODV maxPeers=3 ci=24 seed=6 pdr=0.0 owd_ms=0.0 tput_kbps=0.0 tx=0 rx=0 links=74 skip=381
+RESULT routing=AODV maxPeers=3 ci=24 seed=7 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=3 ci=24 seed=8 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=3 ci=24 seed=9 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=3 ci=24 seed=10 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=4 ci=24 seed=1 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=4 ci=24 seed=2 pdr=0.0 owd_ms=0.0 tput_kbps=0.0 tx=0 rx=0 links=98 skip=541
+RESULT routing=AODV maxPeers=4 ci=24 seed=3 pdr=0.0 owd_ms=0.0 tput_kbps=0.0 tx=0 rx=0 links=111 skip=4664
+RESULT routing=AODV maxPeers=4 ci=24 seed=4 pdr=0.0 owd_ms=0.0 tput_kbps=0.0 tx=0 rx=0 links=105 skip=2326
+RESULT routing=AODV maxPeers=4 ci=24 seed=5 pdr=99.7 owd_ms=74.1 tput_kbps=52.8 tx=761 rx=759 links=107 skip=3573
+RESULT routing=AODV maxPeers=4 ci=24 seed=6 pdr=99.6 owd_ms=106.7 tput_kbps=52.7 tx=760 rx=757 links=99 skip=553
+RESULT routing=AODV maxPeers=4 ci=24 seed=7 pdr=0.0 owd_ms=0.0 tput_kbps=0.0 tx=0 rx=0 links=109 skip=3525
+RESULT routing=AODV maxPeers=4 ci=24 seed=8 pdr=0.0 owd_ms=0.0 tput_kbps=0.0 tx=0 rx=0 links=100 skip=531
+RESULT routing=AODV maxPeers=4 ci=24 seed=9 pdr=99.1 owd_ms=324.4 tput_kbps=52.7 tx=764 rx=757 links=121 skip=8962
+RESULT routing=AODV maxPeers=4 ci=24 seed=10 pdr=99.1 owd_ms=112.7 tput_kbps=52.3 tx=759 rx=752 links=104 skip=1586
+RESULT routing=AODV maxPeers=5 ci=24 seed=1 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=5 ci=24 seed=2 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=5 ci=24 seed=3 pdr=88.2 owd_ms=1974.9 tput_kbps=46.7 tx=762 rx=672 links=155 skip=14255
+RESULT routing=AODV maxPeers=5 ci=24 seed=4 pdr=99.5 owd_ms=116.5 tput_kbps=52.5 tx=759 rx=755 links=150 skip=12068
+RESULT routing=AODV maxPeers=5 ci=24 seed=5 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=5 ci=24 seed=6 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=5 ci=24 seed=7 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=5 ci=24 seed=8 pdr=99.5 owd_ms=117.4 tput_kbps=52.5 tx=759 rx=755 links=144 skip=7627
+RESULT routing=AODV maxPeers=5 ci=24 seed=9 pdr=88.3 owd_ms=162.9 tput_kbps=46.5 tx=758 rx=669 links=144 skip=11620
+RESULT routing=AODV maxPeers=5 ci=24 seed=10 pdr=99.2 owd_ms=81.4 tput_kbps=52.7 tx=764 rx=758 links=124 skip=963
+RESULT routing=AODV maxPeers=6 ci=24 seed=1 pdr=99.3 owd_ms=47.5 tput_kbps=52.5 tx=759 rx=754 links=159 skip=3274
+RESULT routing=AODV maxPeers=6 ci=24 seed=2 pdr=99.3 owd_ms=166.8 tput_kbps=52.6 tx=761 rx=756 links=155 skip=3544
+RESULT routing=AODV maxPeers=6 ci=24 seed=3 pdr=99.3 owd_ms=171.5 tput_kbps=52.5 tx=760 rx=755 links=160 skip=6185
+RESULT routing=AODV maxPeers=6 ci=24 seed=4 pdr=99.6 owd_ms=149.6 tput_kbps=52.7 tx=761 rx=758 links=154 skip=3550
+RESULT routing=AODV maxPeers=6 ci=24 seed=5 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=6 ci=24 seed=6 pdr=99.1 owd_ms=418.1 tput_kbps=52.4 tx=760 rx=753 links=156 skip=6395
+RESULT routing=AODV maxPeers=6 ci=24 seed=7 pdr=99.3 owd_ms=118.4 tput_kbps=52.8 tx=764 rx=759 links=158 skip=3896
+RESULT routing=AODV maxPeers=6 ci=24 seed=8 pdr=99.9 owd_ms=121.4 tput_kbps=52.9 tx=761 rx=760 links=156 skip=3260
+RESULT routing=AODV maxPeers=6 ci=24 seed=9 pdr=99.5 owd_ms=112.0 tput_kbps=52.7 tx=761 rx=757 links=157 skip=3608
+RESULT routing=AODV maxPeers=6 ci=24 seed=10 pdr=93.0 owd_ms=867.9 tput_kbps=49.3 tx=761 rx=708 links=156 skip=3581
+RESULT routing=AODV maxPeers=7 ci=24 seed=1 pdr=99.5 owd_ms=91.9 tput_kbps=52.5 tx=759 rx=755 links=182 skip=4984
+RESULT routing=AODV maxPeers=7 ci=24 seed=2 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=7 ci=24 seed=3 pdr=99.6 owd_ms=121.4 tput_kbps=52.6 tx=759 rx=756 links=189 skip=7750
+RESULT routing=AODV maxPeers=7 ci=24 seed=4 pdr=99.5 owd_ms=88.2 tput_kbps=52.5 tx=759 rx=755 links=179 skip=4091
+RESULT routing=AODV maxPeers=7 ci=24 seed=5 pdr=100.1 owd_ms=80.1 tput_kbps=52.6 tx=755 rx=756 links=181 skip=4039
+RESULT routing=AODV maxPeers=7 ci=24 seed=6 pdr=99.5 owd_ms=115.6 tput_kbps=52.6 tx=760 rx=756 links=180 skip=3572
+RESULT routing=AODV maxPeers=7 ci=24 seed=7 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=7 ci=24 seed=8 pdr=99.3 owd_ms=80.6 tput_kbps=52.4 tx=758 rx=753 links=179 skip=3230
+RESULT routing=AODV maxPeers=7 ci=24 seed=9 pdr=99.1 owd_ms=125.0 tput_kbps=52.7 tx=764 rx=757 links=184 skip=4105
+RESULT routing=AODV maxPeers=7 ci=24 seed=10 pdr=99.6 owd_ms=119.7 tput_kbps=52.6 tx=759 rx=756 links=181 skip=4046
+RESULT routing=AODV maxPeers=8 ci=24 seed=1 pdr=99.6 owd_ms=69.3 tput_kbps=52.6 tx=759 rx=756 links=216 skip=7441
+RESULT routing=AODV maxPeers=8 ci=24 seed=2 pdr=99.5 owd_ms=517.7 tput_kbps=52.6 tx=760 rx=756 links=219 skip=10413
+RESULT routing=AODV maxPeers=8 ci=24 seed=3 pdr=107.0 owd_ms=2007.4 tput_kbps=56.6 tx=760 rx=813 links=226 skip=13216
+RESULT routing=AODV maxPeers=8 ci=24 seed=4 pdr=99.7 owd_ms=98.9 tput_kbps=52.7 tx=760 rx=758 links=225 skip=10946
+RESULT routing=AODV maxPeers=8 ci=24 seed=5 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=8 ci=24 seed=6 pdr=99.3 owd_ms=103.1 tput_kbps=52.5 tx=759 rx=754 links=233 skip=14387
+RESULT routing=AODV maxPeers=8 ci=24 seed=7 pdr=TIMEOUT
+RESULT routing=AODV maxPeers=8 ci=24 seed=8 pdr=99.9 owd_ms=205.6 tput_kbps=53.3 tx=767 rx=766 links=224 skip=10658
+RESULT routing=AODV maxPeers=8 ci=24 seed=9 pdr=99.6 owd_ms=40.0 tput_kbps=52.7 tx=760 rx=757 links=231 skip=12483
+RESULT routing=AODV maxPeers=8 ci=24 seed=10 pdr=TIMEOUT

@@ -1,0 +1,1 @@
+SKIP routing=AODV maxPeers=6 ci=6 seed=1 reason=infeasible(slotStep=0us<1500us)

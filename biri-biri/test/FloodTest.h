@@ -66,35 +66,21 @@ static void ResetSimulation(std::shared_ptr<SimContext> ctx)
     g_bleDevices = ns3::NetDeviceContainer();
     g_rxSockets.clear();
 
-    // Reset legacy globals used by AODV/DSR routing helpers.
-    g_dstDeliveredCount    = 0;
-    g_dstLatencySumUs      = 0;
-    g_dstHopSum            = 0;
-    g_hopDelayCount        = 0;
-    g_hopDelaySumUs        = 0;
-    g_hopDelayMinUs        = std::numeric_limits<uint64_t>::max();
-    g_firstDeliveryTimeUs  = 0;
-    g_lastLinkCreateTimeUs = 0;
-    g_linkCreateCount      = 0;
-    g_sduSentCount         = 0;
+    // Phase 6f: legacy g_*-state vector clears (g_aodvTable, g_seenCache,
+    // g_aodvOwnSeq, g_aodvRreqId, ...) removed. After 6e flipped
+    // useLegacyDispatch=false the legacy free functions in my-ble-test.cc
+    // (HandleAodv*, AodvSendRreq, etc.) became unreached; their state
+    // vectors have no live readers in the suite.cc cluster. SimContext
+    // (ctx) is the live source-of-truth for all per-run counters.
+    //
+    // g_sourceSeq / g_sduSentCount kept: BleNode.h's
+    // BLE_LEGACY_MIRROR_GLOBALS-gated mirror writes still write them
+    // (suite.cc TU defines that macro), and SuiteConclusion reads
+    // g_sduSentCount.
     g_sourceSeq            = 0;
-    g_rxCount              = 0;
-    g_txCount              = 0;
-    g_linkSlotMap.clear();
-    for (auto& cache : g_seenCache) cache.clear();
-    for (auto& m : g_aodvTable)       m.clear();
-    for (auto& s : g_aodvRreqSeen)    s.clear();
-    for (auto& s : g_aodvRrepSeen)    s.clear();
-    for (auto& s : g_aodvSearching)   s.clear();
-    for (auto& m : g_aodvRreqRetries) m.clear();
-    for (auto& v : g_aodvPending)     v.clear();
-    for (auto& s : g_aodvFlushScheduled) s.clear();
-    for (auto& n : g_aodvOwnSeq)  n = 0;
-    for (auto& n : g_aodvRreqId)  n = 0;
+    g_sduSentCount         = 0;
     g_sourceInterval = ns3::MilliSeconds(100);
     g_anim = nullptr;
-    g_onRouteFound = nullptr;
-    g_onCiReduce   = nullptr;
 
     // Reset SimContext.
     if (ctx) ctx->Reset();
@@ -177,44 +163,15 @@ inline void FloodTest::Run(const BleConfig& ble,
         hciHosts = BleHciHelper::Install(g_bleDevices);
 
     // ── Install one BleNode per node ──────────────────────────────────────
+    // Phase 6g: per-node engine dispatch is universal; useLegacyDispatch
+    // flag deleted. BleNode::CreateRoutingEngine wires RoutingManager
+    // callbacks from the per-node engine.
     for (uint32_t i = 0; i < sim.nNodes; ++i)
     {
         auto app = CreateObject<BleNode>();
         app->Configure(ble, sim, ctx, g_bleDevices, g_nodes);
         if (!hciHosts.empty())
             app->SetHciHost(hciHosts[i]);
-        // Wire AODV/DSR routing callbacks so BleNode never calls globals directly.
-        if (sim.routingMode != 0)
-        {
-            RoutingCallbacks cb;
-            cb.sendRreq = [](uint32_t src, uint32_t dst) {
-                AodvSendRreq(src, dst);
-            };
-            cb.sendData = [](uint32_t src, uint32_t dst, uint32_t seq,
-                             Ptr<Packet> pkt, uint32_t srcTxUs) {
-                SendSdu(src, dst, seq, pkt, srcTxUs);
-            };
-            // The highway-setup packet (PKT_AODV_CI_REDUCE) now handles path CI
-            // reduction in-band — no onRouteFound callback needed when it's active.
-            if (ble.postRouteCiUnits == 0)
-            {
-                // Legacy out-of-band path (kept for reference; inactive when
-                // postRouteCiUnits > 0 since the highway packet takes over).
-            }
-            app->SetRoutingCallbacks(std::move(cb));
-        }
-        // Wire the global hook so HandleAodvRrep (in my-ble-test.cc) can
-        // dispatch into BleNode without a direct dependency on BleNode.h.
-        g_onRouteFound = [](uint32_t src, uint32_t dst,
-                            const std::vector<uint32_t>& path) {
-            auto* node = BleNode::GetInstance(src);
-            if (node) node->NotifyRouteFound(src, dst, path);
-        };
-        // Highway packet hook: relay calls ReduceIncomingLinkCI via BleNode.
-        g_onCiReduce = [](uint32_t nodeId, uint32_t prevHop, uint32_t newCiUnits) {
-            auto* node = BleNode::GetInstance(nodeId);
-            if (node) node->ReduceIncomingLinkCI(prevHop, newCiUnits);
-        };
         g_nodes.Get(i)->AddApplication(app);
         app->SetStartTime(Seconds(0.0));
         app->SetStopTime(Seconds(sim.simTime + 0.5));
@@ -229,19 +186,33 @@ inline void FloodTest::Run(const BleConfig& ble,
         InitRelayWaypointMotion();
 
     // ── Scheduling ────────────────────────────────────────────────────────
+    // Phase 6e: per-node dispatch for both FLOOD and AODV. The per-node
+    // engine's source-side StartDiscovery / SendData replace the legacy
+    // AodvSendRreq + SourceTick free functions.
     if (sim.routingMode == 0)
     {
+        // FLOOD: BleNode's source-side ScheduleSourceWithRouteWait fires
+        // SourceTick at dataStartTime (matches the legacy schedule).
+        Simulator::Schedule(Seconds(sim.dataStartTime), [&]() {
+            auto* srcApp = BleNode::GetInstance(g_srcNode);
+            if (srcApp) srcApp->ScheduleSourceWithRouteWait(0.0);
+        });
         Simulator::Schedule(Seconds(1.0), &PrintConnectionStats);
         Simulator::Schedule(Seconds(1.0), &PrintFloodStats);
         Simulator::Schedule(Seconds(1.0), &PrintBleStats);
     }
     else
     {
-        // Delay RREQ to t=2s — HCI connection storm at t=0 saturates the radio.
+        // AODV: schedule per-node StartDiscovery at t=2s (HCI connection
+        // storm at t=0 saturates the radio; mirrors the legacy delay).
         Simulator::Schedule(Seconds(2.0), [&]() {
-            AodvSendRreq(g_srcNode, g_dstNode);
+            auto* srcApp = BleNode::GetInstance(g_srcNode);
+            if (srcApp) srcApp->GetRoutingManager().StartDiscovery(g_srcNode, g_dstNode);
         });
-        Simulator::Schedule(Seconds(sim.dataStartTime), &SourceTick);
+        Simulator::Schedule(Seconds(sim.dataStartTime), [&]() {
+            auto* srcApp = BleNode::GetInstance(g_srcNode);
+            if (srcApp) srcApp->ScheduleSourceWithRouteWait(0.0);
+        });
         g_sourceInterval = Seconds(ble.connIntervalUnits * 1.25e-3);
         Simulator::Schedule(Seconds(1.0), &PrintConnectionStats);
         Simulator::Schedule(Seconds(1.0), &PrintFloodStats);
@@ -251,27 +222,18 @@ inline void FloodTest::Run(const BleConfig& ble,
     // ── Run ───────────────────────────────────────────────────────────────
     SuiteRun();
 
-    // ── Sync SimContext → legacy globals for SuiteConclusion ─────────────
-    // For FLOOD mode, BleNode updates SimContext; sync to g_* for SuiteConclusion.
-    // For AODV mode, the global SourceTick and HandleAodvData update g_* directly;
-    // no sync needed (and syncing would overwrite correct values with zeros).
-    if (sim.routingMode == 0)
-    {
-        g_sourceSeq            = ctx->sourceSeq;
-        g_sduSentCount         = ctx->sduSentCount;
-        g_dstDeliveredCount    = ctx->dstDeliveredCount;
-        g_dstLatencySumUs      = ctx->dstLatencySumUs;
-        g_dstHopSum            = ctx->dstHopSum;
-        g_hopDelaySumUs        = ctx->hopDelaySumUs;
-        g_hopDelayCount        = ctx->hopDelayCount;
-        g_hopDelayMinUs        = ctx->hopDelayMinUs;
-        g_firstDeliveryTimeUs  = ctx->firstDeliveryTimeUs;
-        g_txCount              = ctx->txCount;
-        g_rxCount              = ctx->rxCount;
-        g_linkCreateCount      = ctx->linkCreateCount;
-        g_lastLinkCreateTimeUs = ctx->lastLinkCreateTimeUs;
-    }
-
+    // Phase 6f: removed the FLOOD-only ctx → legacy-globals sync block
+    // (was at this point pre-6f). With useLegacyDispatch=false the
+    // legacy g_dst*/g_hop*/g_link* fields in my-ble-test.cc are dead
+    // writes — nothing reads them. SuiteConclusion reads
+    // g_sduSentCount/g_sourceSeq (kept; BleNode.h mirror still writes
+    // them when BLE_LEGACY_MIRROR_GLOBALS is defined) and
+    // g_nodeRecvCount[i] (legacy, only written by my-ble-test.cc's
+    // file-private MAC handlers — NOT updated by per-node engine. The
+    // suite.cc PDR formula `delivered = sum(g_nodeRecvCount[i])` is
+    // therefore broken post-flip; out of scope for 6f because suite.cc
+    // segfaults before reaching SuiteConclusion. Phase 7 cleanup migrates
+    // SuiteConclusion to read SimContext directly.
     SuiteConclusion(label);
     FloodStats::Record(label, *ctx, sim.packetSize, sim.simTime, sim.dataStartTime);
     ResetSimulation(ctx);

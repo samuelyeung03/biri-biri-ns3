@@ -1,4 +1,3 @@
-#define BLE_LEGACY_GLOBALS
 #include "ns3/applications-module.h"
 #include "ns3/ble-helper.h"
 #include "ns3/ble-bb-manager.h"
@@ -29,168 +28,24 @@
 #include <vector>
 
 #include "../src/protocol/AodvRouting.h"
+#include "../src/protocol/RoutingEngine.h"
+#include "../src/protocol/AodvNodeEngine.h"
+#include "../src/protocol/FloodNodeEngine.h"
+#include "../src/protocol/DsrNodeEngine.h"
 #include "../src/mesh/BackpressureSource.h"
 
 using namespace ns3;
 
 NS_LOG_COMPONENT_DEFINE("MyBleTest");
 
-class FloodHeader : public Header
-{
-  public:
-    FloodHeader()
-        : m_origin(0),
-          m_seq(0),
-                    m_ttl(0),
-                    m_prevHop(UINT32_MAX),
-                                        m_dst(UINT32_MAX),
-                                        m_hops(0),
-                                        m_srcTxUs(0),
-                                        m_lastTxUs(0)
-    {
-    }
-
-                FloodHeader(uint32_t origin,
-                                        uint32_t seq,
-                                        uint8_t ttl,
-                                        uint32_t prevHop,
-                                        uint32_t dst,
-                                        uint8_t hops,
-                                        uint32_t srcTxUs,
-                                        uint32_t lastTxUs)
-        : m_origin(origin),
-          m_seq(seq),
-                    m_ttl(ttl),
-                    m_prevHop(prevHop),
-                                        m_dst(dst),
-                                        m_hops(hops),
-                                        m_srcTxUs(srcTxUs),
-                                        m_lastTxUs(lastTxUs)
-    {
-    }
-
-    static TypeId GetTypeId()
-    {
-        static TypeId tid =
-            TypeId("FloodHeader").SetParent<Header>().AddConstructor<FloodHeader>();
-        return tid;
-    }
-
-    TypeId GetInstanceTypeId() const override
-    {
-        return GetTypeId();
-    }
-
-    void Serialize(Buffer::Iterator start) const override
-    {
-        start.WriteHtonU32(m_origin);
-        start.WriteHtonU32(m_seq);
-        start.WriteU8(m_ttl);
-        start.WriteHtonU32(m_prevHop);
-        start.WriteHtonU32(m_dst);
-        start.WriteU8(m_hops);
-        start.WriteHtonU32(m_srcTxUs);
-        start.WriteHtonU32(m_lastTxUs);
-    }
-
-    uint32_t Deserialize(Buffer::Iterator start) override
-    {
-        m_origin = start.ReadNtohU32();
-        m_seq = start.ReadNtohU32();
-        m_ttl = start.ReadU8();
-        m_prevHop = start.ReadNtohU32();
-        m_dst = start.ReadNtohU32();
-        m_hops = start.ReadU8();
-        m_srcTxUs = start.ReadNtohU32();
-        m_lastTxUs = start.ReadNtohU32();
-        return GetSerializedSize();
-    }
-
-    uint32_t GetSerializedSize() const override
-    {
-        return 26;
-    }
-
-    void Print(std::ostream& os) const override
-    {
-        os << "origin=" << m_origin << " seq=" << m_seq << " ttl=" << uint32_t(m_ttl)
-            << " prevHop=" << m_prevHop
-            << " dst=" << m_dst
-            << " hops=" << uint32_t(m_hops)
-            << " srcTxUs=" << m_srcTxUs
-            << " lastTxUs=" << m_lastTxUs;
-    }
-
-    uint32_t GetOrigin() const
-    {
-        return m_origin;
-    }
-
-    uint32_t GetSeq() const
-    {
-        return m_seq;
-    }
-
-    uint8_t GetTtl() const
-    {
-        return m_ttl;
-    }
-
-    uint32_t GetPrevHop() const
-    {
-        return m_prevHop;
-    }
-
-    uint32_t GetDst() const
-    {
-        return m_dst;
-    }
-
-    uint8_t GetHops() const
-    {
-        return m_hops;
-    }
-
-    uint32_t GetSrcTxUs() const
-    {
-        return m_srcTxUs;
-    }
-
-    uint32_t GetLastTxUs() const
-    {
-        return m_lastTxUs;
-    }
-
-    void SetHops(uint8_t hops)
-    {
-        m_hops = hops;
-    }
-
-    void SetSrcTxUs(uint32_t srcTxUs)
-    {
-        m_srcTxUs = srcTxUs;
-    }
-
-    void SetLastTxUs(uint32_t lastTxUs)
-    {
-        m_lastTxUs = lastTxUs;
-    }
-
-    void SetTtl(uint8_t ttl)
-    {
-        m_ttl = ttl;
-    }
-
-  private:
-    uint32_t m_origin;
-    uint32_t m_seq;
-    uint8_t m_ttl;
-        uint32_t m_prevHop;
-        uint32_t m_dst;
-    uint8_t m_hops;
-    uint32_t m_srcTxUs;
-    uint32_t m_lastTxUs;
-};
+// FloodHeader is now defined canonically in src/protocol/FloodRouting.h.
+// The 26-byte wire format and public API are byte-identical to the
+// legacy in-place definition this block replaced (the only difference
+// was a more verbose Print() — debug-only, no simulation impact).
+// Phase 3b prerequisite (2026-06-02): dedup unblocks BleNode.h's
+// transitive include of FloodNodeEngine.h from suite.cc's translation
+// unit.
+#include "../src/protocol/FloodRouting.h"
 
 static NodeContainer g_nodes;
 static NetDeviceContainer g_bleDevices;
@@ -338,6 +193,32 @@ static std::vector<std::map<uint64_t, FragState>> g_fragBuf;
 
 // ============================================================
 //  AODV data structures (defined in AodvRouting.h)
+//
+// PHASE 4g STATUS: the per-node engine (g_engines[i]->m_routingEngine)
+// owns the live AODV/AOMDV state after 4cd. The legacy g_aodv*/g_aomdv*
+// vectors below are kept ONLY for external consumers that the
+// routing-engine refactor hasn't reached yet:
+//   - SuiteHelpers.h (.resize/.assign init writes at lines 41+50) and
+//     FloodTest.h (line 85) feed g_aodvTable/g_aomdvTable inside the
+//     suite.cc cluster's `useLegacyDispatch=true` path. The cluster
+//     consumes my-ble-test.cc as `ble-common.h` (symlink) and runs the
+//     legacy free functions below.
+//   - routing_comparison.cc has its OWN separate s_engine (an N-node
+//     legacy AodvEngine instance for ZRP/Cluster substrate) and is NOT
+//     a consumer of these tables.
+// Deletable when SuiteHelpers.h + FloodTest.h migrate to per-node
+// engines (Phase 6 ZRP/Cluster engine extraction is unrelated to that
+// migration — separate prerequisite).
+// AODV/AOMDV free functions below (HandleAodv*, AodvSend, AodvSendRreq,
+// AomdvSelectNextHop, etc.) are reached via legacy dispatch in
+// suite.cc TU's BleNode::OnReceive when useLegacyDispatch=true. Note:
+// `AodvSendRreq` (and a few siblings) ALSO have routing_comparison.cc
+// as a real caller (its setup-path discovery trigger lives there); the
+// FUNCTIONS survive that consumer even after the suite cluster migrates.
+// my-ble-test.cc's own HandleReceive at line 3042 dispatches AODV via
+// the per-node engine (4cd), so those calls don't enter this block in
+// the standalone binary. Full delete of the table state deferred to
+// the SuiteHelpers.h + FloodTest.h migration.
 // ============================================================
 // Local aliases for the constants from AodvRouting.h
 static constexpr uint32_t AODV_ROUTE_TIMEOUT_MS    = AodvConst::ROUTE_TIMEOUT_MS;
@@ -349,6 +230,12 @@ static constexpr uint32_t AODV_RREQ_JITTER_MAX_MS   = AodvConst::RREQ_JITTER_MAX
 
 // Per-node route tables: g_aodvTable[nodeId][dstNode] = AodvRoute
 static std::vector<std::unordered_map<uint32_t, AodvRoute>> g_aodvTable;
+
+// Phase 4 — per-node routing engine, one entry per node. Same parallel-array
+// pattern as g_aodvTable. Populated in 4b after g_nNodes is known and the
+// BLE device/socket setup has run; the legacy g_aodvTable / g_aomdvTable
+// vectors are dropped in 4g once the per-node engine fully owns the state.
+static std::vector<std::unique_ptr<RoutingEngine>> g_engines;
 // Per-node own sequence number (incremented when originating RREP or on send)
 static std::vector<uint32_t> g_aodvOwnSeq;
 // Per-node RREQ ID counter
@@ -648,7 +535,11 @@ static bool     g_debugVerbose  = false; // set true by --debug=verbose
 // Called whenever a new (non-duplicate) data packet is delivered to g_dstNode.
 // Args: nodeId, payload size (bytes, after routing header strip), OWD (µs).
 // Set by ble-suite-rtc.cc; nullptr by default (no-op).
-static std::function<void(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs)>
+// Phase 4: signature grew to (nodeId, pktSize, owdUs, hops) to mirror
+// SimContext::perPktDeliveryHook so the engine.onDelivery hook can pass
+// hops through unchanged.
+static std::function<void(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
+                          uint8_t hops)>
     g_perPktDeliveryHook;
 
 // Network setup time: time of last BLE link creation (µs since sim start).
@@ -1507,7 +1398,13 @@ SendSdu(uint32_t srcNode, uint32_t dstNode, uint32_t origSeq,
 {
     if (g_llFragPayload == 0 || payload->GetSize() <= g_llFragPayload) {
         // No fragmentation: send as single AOMDV packet.
-        if (g_routingMode == RoutingMode::AOMDV)
+        // Phase 4c+4d: AODV/AOMDV go through the per-node engine; FLOOD
+        // path doesn't enter SendSdu (it uses BleNode/legacy flood paths).
+        if (g_routingMode == RoutingMode::AODV ||
+            g_routingMode == RoutingMode::AOMDV) {
+            if (srcNode < g_engines.size() && g_engines[srcNode])
+                g_engines[srcNode]->SendData(dstNode, origSeq, payload, srcTxUs);
+        } else if (g_routingMode == RoutingMode::AOMDV)
             AomdvSend(srcNode, dstNode, origSeq, payload, srcTxUs);
         else
             AodvSend(srcNode, dstNode, origSeq, payload, srcTxUs);
@@ -1528,7 +1425,11 @@ SendSdu(uint32_t srcNode, uint32_t dstNode, uint32_t origSeq,
         fragPkt->AddHeader(fh);
         // Each fragment gets a unique seq so AODV dedup works correctly.
         uint32_t fragSeq = g_sourceSeq++;
-        if (g_routingMode == RoutingMode::AOMDV)
+        if (g_routingMode == RoutingMode::AODV ||
+            g_routingMode == RoutingMode::AOMDV) {
+            if (srcNode < g_engines.size() && g_engines[srcNode])
+                g_engines[srcNode]->SendData(dstNode, fragSeq, fragPkt, srcTxUs);
+        } else if (g_routingMode == RoutingMode::AOMDV)
             AomdvSend(srcNode, dstNode, fragSeq, fragPkt, srcTxUs);
         else
             AodvSend(srcNode, dstNode, fragSeq, fragPkt, srcTxUs);
@@ -1755,6 +1656,10 @@ HandleAodvRreq(uint32_t nodeId, Ptr<Packet> pkt)
 // Follow the per-node routing tables to reconstruct the hop sequence
 // src → relay_1 → … → dst.  Returns an empty vector if the path is
 // incomplete or contains a cycle.
+// Phase 4e: walks the per-node engine's GetNextHop (m_routingEngine
+// owns the routes after 4cd; the legacy g_aodvTable is sparse). Falls
+// back to g_aodvTable if g_engines is empty (paranoia — should never
+// fire in standalone, but harmless).
 static std::vector<uint32_t>
 BuildPath(uint32_t src, uint32_t dst)
 {
@@ -1765,9 +1670,16 @@ BuildPath(uint32_t src, uint32_t dst)
     visited.insert(src);
     uint32_t cur = src;
     while (cur != dst && path.size() <= g_nNodes) {
-        auto it = g_aodvTable[cur].find(dst);
-        if (it == g_aodvTable[cur].end() || !it->second.valid) break;
-        uint32_t next = it->second.nextHop;
+        uint32_t next = UINT32_MAX;
+        if (cur < g_engines.size() && g_engines[cur]) {
+            next = g_engines[cur]->GetNextHop(dst);
+        } else {
+            // Legacy fallback (engine not populated): use g_aodvTable.
+            auto it = g_aodvTable[cur].find(dst);
+            if (it != g_aodvTable[cur].end() && it->second.valid)
+                next = it->second.nextHop;
+        }
+        if (next == UINT32_MAX) break;
         if (visited.count(next)) break;          // cycle guard
         visited.insert(next);
         path.push_back(next);
@@ -2339,7 +2251,8 @@ HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt)
                     if (g_firstDeliveryTimeUs == 0)
                         g_firstDeliveryTimeUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
                     if (g_perPktDeliveryHook)
-                        g_perPktDeliveryHook(nodeId, g_packetSize + g_gattOverhead, owdUs2);
+                        g_perPktDeliveryHook(nodeId, g_packetSize + g_gattOverhead,
+                                             owdUs2, fs.hops);
                 }
                 g_fragBuf[nodeId].erase(key);
             }
@@ -2357,7 +2270,7 @@ HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt)
             if (g_firstDeliveryTimeUs == 0)
                 g_firstDeliveryTimeUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
             if (g_perPktDeliveryHook)
-                g_perPktDeliveryHook(nodeId, pkt->GetSize(), owdUs);
+                g_perPktDeliveryHook(nodeId, pkt->GetSize(), owdUs, hdr.GetHops());
         }
         // Per-hop delay: time from last relay TX to this node
         uint64_t lastTxUs2 = hdr.GetLastTxUs();
@@ -2810,6 +2723,13 @@ AomdvSend(uint32_t srcNode, uint32_t dstNode, uint32_t seq,
 
 // ============================================================
 //  DSR routing implementation (mode 3)
+//
+// PHASE 4g STATUS: dead code. main()'s --routing parser falls back to
+// FLOOD when --routing=3 (line ~3508-3514), so PKT_DSR_* packets are
+// never originated. HandleDsr*/Dsr* helpers stay alive ONLY to satisfy
+// HandleReceive's switch case at line 3042-3044 (DSR dispatch link
+// symbols must resolve). The whole block is removable once HandleReceive
+// stops dispatching DSR types — Phase 6 (or later) cleanup.
 // ============================================================
 
 static void DsrSend(uint32_t srcNode, uint32_t dstNode, uint32_t seq,
@@ -2979,7 +2899,8 @@ HandleDsrData(uint32_t nodeId, Ptr<Packet> pkt)
             g_dstLatencySumUs += owdUs;
             g_dstHopSum += hdr.m_pathLen - 1;
             if (g_perPktDeliveryHook)
-                g_perPktDeliveryHook(nodeId, pkt->GetSize(), owdUs);
+                g_perPktDeliveryHook(nodeId, pkt->GetSize(), owdUs,
+                                     static_cast<uint8_t>(hdr.m_pathLen - 1));
         }
         return;
     }
@@ -3119,7 +3040,14 @@ HandleReceive(Ptr<Socket> socket)
 
         if (g_routingMode == RoutingMode::FLOOD)
         {
-            HandleFloodReceive(nodeId, packet);
+            // Phase 6f-continue: FLOOD now dispatches through
+            // FloodNodeEngine via the per-node engine path. The 6d
+            // onPerHop hook + the wiring lambda above port the
+            // HandleFloodReceive per-hop SimContext-equivalent writes
+            // to my-ble-test.cc's file-private g_hopDelay*/g_rxCount/
+            // g_nodeRecvCount accumulators.
+            if (nodeId < g_engines.size() && g_engines[nodeId])
+                g_engines[nodeId]->HandlePacket(packet);
         }
         else
         {
@@ -3139,11 +3067,17 @@ HandleReceive(Ptr<Socket> socket)
             }
             switch (static_cast<AppPktType>(typeByte))
             {
-                case PKT_AODV_RREQ: HandleAodvRreq(nodeId, packet); break;
-                case PKT_AODV_RREP: HandleAodvRrep(nodeId, packet); break;
-                case PKT_AODV_RERR: HandleAodvRerr(nodeId, packet); break;
-                case PKT_AODV_DATA: HandleAodvData(nodeId, packet); break;
-                case PKT_AODV_CI_REDUCE: HandleAodvCiReduce(nodeId, packet); break;
+                // Phase 4c+4d: AODV/AOMDV go through the per-node engine.
+                // Engine demuxes the type byte internally. CI_REDUCE is
+                // also part of AODV's machinery (engine HandlePacket).
+                case PKT_AODV_RREQ:
+                case PKT_AODV_RREP:
+                case PKT_AODV_RERR:
+                case PKT_AODV_DATA:
+                case PKT_AODV_CI_REDUCE:
+                    if (nodeId < g_engines.size() && g_engines[nodeId])
+                        g_engines[nodeId]->HandlePacket(packet);
+                    break;
                 case PKT_DSR_RREQ:  HandleDsrRreq(nodeId, packet);  break;
                 case PKT_DSR_RREP:  HandleDsrRrep(nodeId, packet);  break;
                 case PKT_DSR_DATA:  HandleDsrData(nodeId, packet);  break;
@@ -3223,7 +3157,8 @@ HandleFloodReceive(uint32_t nodeId, Ptr<Packet> packet)
                 if (g_firstDeliveryTimeUs == 0)
                     g_firstDeliveryTimeUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
                 if (g_perPktDeliveryHook)
-                    g_perPktDeliveryHook(nodeId, packet->GetSize(), owdUs);
+                    g_perPktDeliveryHook(nodeId, packet->GetSize(), owdUs,
+                                         hdr.GetHops());
             }
 
             if (g_traceFlood)
@@ -3778,6 +3713,146 @@ main(int argc, char* argv[])
         g_rxSockets[i] = sock;
     }
 
+    // ── Phase 4b — populate per-node routing engines ────────────────────
+    // Engine choice mirrors g_routingMode. Transport closures wrap the same
+    // g_rxSockets[from] / g_bleDevices unicast machinery the legacy
+    // sendRoutedHop lambda uses elsewhere. NOT yet on the receive path —
+    // 4c flips HandleReceive's AODV/AOMDV branches to engine.HandlePacket.
+    // FLOOD branch stays on legacy HandleFloodReceive (FloodNodeEngine
+    // SimContext-stat parity gap; deferred to Phase 6).
+    g_engines.resize(g_nNodes);
+    for (uint32_t i = 0; i < g_nNodes; ++i)
+    {
+        switch (g_routingMode)
+        {
+        case RoutingMode::FLOOD:
+        {
+            FloodNodeEngine::Config fcfg;
+            fcfg.ttl      = g_ttl;
+            fcfg.dstRelay = g_dstRelay;
+            g_engines[i]  = std::make_unique<FloodNodeEngine>(fcfg);
+            break;
+        }
+        case RoutingMode::AODV:
+        case RoutingMode::AOMDV:
+        {
+            AodvNodeEngine::Config acfg;
+            acfg.connIntervalUnits = g_nbConnInterval;
+            acfg.maxTtl            = g_ttl;
+            acfg.clmMax            = g_clmMax;
+            acfg.postRouteCiUnits  = g_postRouteCiUnits;
+            acfg.biriBiri          = g_biriBiri;
+            acfg.superframe        = g_superframe;
+            acfg.debugVerbose      = g_debugVerbose;
+            acfg.mode              = g_routingMode;
+            g_engines[i] = std::make_unique<AodvNodeEngine>(acfg);
+            break;
+        }
+        case RoutingMode::DSR:
+        default:
+            g_engines[i] = std::make_unique<DsrNodeEngine>();
+            break;
+        }
+
+        NodeTransport tx;
+        tx.selfNodeId = i;
+        tx.sendUnicast = [i](uint32_t toNode, ns3::Ptr<ns3::Packet> pkt) {
+            if (toNode == UINT32_MAX || i >= g_rxSockets.size() ||
+                !g_rxSockets[i]) return;
+            PacketSocketAddress dst;
+            dst.SetSingleDevice(g_bleDevices.Get(i)->GetIfIndex());
+            dst.SetPhysicalAddress(g_bleDevices.Get(toNode)->GetAddress());
+            dst.SetProtocol(g_port);
+            g_rxSockets[i]->SendTo(pkt->Copy(), 0, dst);
+            g_txCount++;
+        };
+        tx.broadcastToPeers = [i](uint32_t excludeNode, ns3::Ptr<ns3::Packet> pkt) {
+            auto bbm = DynamicCast<BleNetDevice>(g_bleDevices.Get(i))->GetBBManager();
+            for (uint32_t j = 0; j < g_nNodes; ++j) {
+                if (j == i || j == excludeNode) continue;
+                Mac16Address addr = Mac16Address::ConvertFrom(
+                    g_bleDevices.Get(j)->GetAddress());
+                if (!bbm->LinkExists(addr)) continue;
+                PacketSocketAddress dst;
+                dst.SetSingleDevice(g_bleDevices.Get(i)->GetIfIndex());
+                dst.SetPhysicalAddress(g_bleDevices.Get(j)->GetAddress());
+                dst.SetProtocol(g_port);
+                g_rxSockets[i]->SendTo(pkt->Copy(), 0, dst);
+            }
+        };
+        tx.isConnected = [i](uint32_t peerId) -> bool {
+            if (peerId >= g_nNodes) return false;
+            auto bbm = DynamicCast<BleNetDevice>(g_bleDevices.Get(i))->GetBBManager();
+            Mac16Address addr = Mac16Address::ConvertFrom(
+                g_bleDevices.Get(peerId)->GetAddress());
+            return bbm->LinkExists(addr);
+        };
+        tx.peerNextHop = [](uint32_t peerId, uint32_t dst) -> uint32_t {
+            if (peerId >= g_engines.size() || !g_engines[peerId]) return UINT32_MAX;
+            return g_engines[peerId]->GetNextHop(dst);
+        };
+        g_engines[i]->SetTransport(std::move(tx));
+
+        // RoutingEngine::onRouteFound signature is (dst, path) — src is
+        // implicit (== selfNodeId). Legacy g_onRouteFound takes (src, dst,
+        // path); bridge by capturing i. Phase 4e: also trigger CIS pipeline
+        // upgrade here. Legacy code called UpgradePathToCis from inside
+        // HandleAodvRrep at the discoveryCompleted moment (line 2059); the
+        // engine fires onRouteFound at the same instant on the source's
+        // engine, so this is the equivalent trigger point.
+        g_engines[i]->onRouteFound =
+            [i](uint32_t dst, const std::vector<uint32_t>& path) {
+                if (g_onRouteFound) g_onRouteFound(i, dst, path);
+                if (g_biriBiri) UpgradePathToCis(i, dst);
+            };
+        // RoutingEngine::onCiReduce signature is (prevHop, newCiUnits) —
+        // selfNodeId is implicit. Legacy g_onCiReduce takes (nodeId,
+        // prevHop, newCiUnits); bridge by capturing i.
+        g_engines[i]->onCiReduce =
+            [i](uint32_t prevHop, uint32_t newCiUnits) {
+                if (g_onCiReduce) g_onCiReduce(i, prevHop, newCiUnits);
+            };
+        // Per-engine onDelivery fires only when 4c flips dispatch. Until
+        // then the legacy HandleAodvData accumulators run. TODO(4c):
+        // mirror g_dstLatencySumUs / g_dstHopSum / g_dstDeliveredCount /
+        // g_firstDeliveryTimeUs writes (g_perPktDeliveryHook fires too).
+        // Per-hop delay (g_hopDelay*) needs hdr.GetLastTxUs() which the
+        // engine peels internally; either expose it via onDelivery
+        // (signature change) or accept the loss (per-hop delay only
+        // matters for the my-ble-test conclusion print, never fed back).
+        g_engines[i]->onDelivery =
+            [i](uint32_t pktSize, uint64_t owdUs, uint8_t hops) {
+                if (i != g_dstNode) return;
+                g_dstLatencySumUs += owdUs;
+                g_dstHopSum       += hops;
+                g_dstDeliveredCount++;
+                if (g_firstDeliveryTimeUs == 0)
+                    g_firstDeliveryTimeUs =
+                        static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
+                if (g_perPktDeliveryHook)
+                    g_perPktDeliveryHook(i, pktSize, owdUs, hops);
+            };
+        // Phase 6f-continue: per-hop SimContext-equivalent writes when
+        // FLOOD goes through FloodNodeEngine. Mirrors HandleFloodReceive's
+        // g_hopDelaySumUs/Count/MinUs + g_rxCount + g_nodeRecvCount writes.
+        // FloodNodeEngine fires onPerHop after dedup-pass and only on
+        // non-origin nodes; AODV/AOMDV/DSR engines leave it unset (legacy
+        // AODV dispatch never wrote per-hop accumulators here). hopUs=0
+        // when LastTxUs is unset, matching the legacy guard at
+        // HandleFloodReceive:3111.
+        g_engines[i]->onPerHop =
+            [i](uint32_t /*nodeId*/, uint64_t hopUs, uint8_t /*hops*/) {
+                if (hopUs > 0) {
+                    g_hopDelaySumUs += hopUs;
+                    g_hopDelayCount++;
+                    g_hopDelayMinUs = std::min(g_hopDelayMinUs, hopUs);
+                }
+                g_rxCount++;
+                if (i < g_nodeRecvCount.size())
+                    g_nodeRecvCount[i]++;
+            };
+    }
+
     std::unique_ptr<AnimationInterface> anim;
     if (enableAnim)
     {
@@ -3882,10 +3957,10 @@ main(int argc, char* argv[])
     if (g_routingMode != RoutingMode::FLOOD)
     {
         Simulator::Schedule(Seconds(0.7), [&](){
-            if (g_routingMode == RoutingMode::AODV)
-                AodvSendRreq(g_srcNode, g_dstNode);
-            else
-                AodvSendRreq(g_srcNode, g_dstNode); // AOMDV also uses AodvSendRreq
+            // Phase 4c+4d: source-side discovery via per-node engine.
+            // AODV and AOMDV both use StartDiscovery (engine config selects mode).
+            if (g_srcNode < g_engines.size() && g_engines[g_srcNode])
+                g_engines[g_srcNode]->StartDiscovery(g_dstNode);
             if (g_debugVerbose) {
                 std::cout << "[t=" << Simulator::Now().GetSeconds() << "s] PREFETCH-RREQ"
                           << " src=" << g_srcNode << " dst=" << g_dstNode << std::endl;

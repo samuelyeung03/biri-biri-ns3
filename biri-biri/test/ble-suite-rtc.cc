@@ -26,22 +26,9 @@
 
 using namespace ns3;
 
-// ── Globals required by BleNode.h ────────────────────────────────────────
-uint32_t g_srcNode       = 0;
-uint32_t g_dstNode       = 1;
-bool     g_dstRelay      = false;
-uint16_t g_port          = 5000;
-RoutingMode g_routingMode = RoutingMode::AOMDV;
-Time     g_sourceInterval = Seconds(1e9);
-uint32_t g_sourceSeq     = 0;
-uint32_t g_sduSentCount  = 0;
-uint32_t g_gattOverhead  = 7;
-std::vector<Ptr<Socket>> g_rxSockets;
-std::vector<uint32_t> g_nodeBleMacTx;
-std::vector<uint32_t> g_nodeBleMacTxDrop;
-std::vector<uint32_t> g_nodeBleMacRx;
-std::vector<uint32_t> g_nodeBleMacRxErr;
-std::vector<uint32_t> g_nodeTxWinSkip;
+// Phase 6f: legacy `g_*` mirror globals deleted. They were never written
+// in this TU (BLE_LEGACY_MIRROR_GLOBALS not defined), and nothing in this
+// TU read them — pure dead symbol definitions left over from pre-Phase-3.
 
 static constexpr int RELAY_MAX_RETRIES = 7;
 struct RelayEntry {
@@ -55,29 +42,19 @@ struct RelayEntry {
 static NodeContainer       s_nodes;
 static NetDeviceContainer  s_bleDevices;
 static std::shared_ptr<SimContext> s_ctx;
-static AodvEngine          s_engine;
 static double              s_simTime = 30.0;
 static double              s_dataStartTime = 3.0;
+static BleConfig           s_ble;
+static SimConfig           s_sim;
 
-// Forward declarations
-static void HandleAodvRreq(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvRrep(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvRerr(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvCiReduce(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleDsrRreq(uint32_t, Ptr<Packet>) {}
-static void HandleDsrRrep(uint32_t, Ptr<Packet>) {}
-static void HandleDsrData(uint32_t, Ptr<Packet>) {}
+// Phase 6g: legacy Handle* stubs deleted along with BleNode.h's legacy
+// dispatch branch.
 
 #include "../src/mesh/BleNode.h"
 #include "../src/mesh/ConnectionManager.h"
 
-// ── AODV dispatch ────────────────────────────────────────────────────────
-static void HandleAodvRreq(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleRreq(nodeId, pkt); }
-static void HandleAodvRrep(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleRrep(nodeId, pkt); }
-static void HandleAodvRerr(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleRerr(nodeId, pkt); }
-static void HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleData(nodeId, pkt); }
-static void HandleAodvCiReduce(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleCiReduce(nodeId, pkt); }
+// (s_engine, InitEngine, MakeEngineCallbacks dispatch removed in
+// Phase 3c — replaced by the per-node engine owned by BleNode.)
 
 // ── Stream constants ─────────────────────────────────────────────────────
 static const uint32_t VIDEO_PKT_SZ  = 460;
@@ -141,7 +118,8 @@ static void ResetRtcCounters()
     g_flow2Seq2 = g_flow2Rx2 = g_flow2OwdSumUs2 = 0;
 }
 
-static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs)
+static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
+                            uint8_t /*hops*/)
 {
     if (pktSize == VIDEO_STRIPPED) { g_videoRx++; g_videoOwdSumUs += owdUs; }
     else if (pktSize == AUDIO_STRIPPED) {
@@ -153,134 +131,64 @@ static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs)
 }
 
 // ── Engine setup ─────────────────────────────────────────────────────────
-static RoutingCallbacks MakeEngineCallbacks()
-{
-    RoutingCallbacks cb;
-    cb.sendRreq = [](uint32_t src, uint32_t dst) { s_engine.SendRreq(src, dst); };
-    cb.sendData = [](uint32_t src, uint32_t dst, uint32_t seq,
-                     Ptr<Packet> pkt, uint32_t srcTxUs) {
-        s_engine.SendData(src, dst, seq, pkt, srcTxUs);
-    };
-    cb.getNextHop = [](uint32_t src, uint32_t dst) -> uint32_t {
-        return s_engine.GetNextHop(src, dst);
-    };
-    cb.hasRoute = [](uint32_t src, uint32_t dst) -> bool {
-        return s_engine.HasRoute(src, dst);
-    };
-    return cb;
-}
-
-static void InitEngine(uint32_t nNodes, uint32_t ci, uint32_t clmMax = 0)
-{
-    AodvEngine::Config cfg;
-    cfg.nNodes            = nNodes;
-    cfg.connIntervalUnits = ci;
-    cfg.maxTtl            = 10;
-    cfg.clmMax            = clmMax;
-    cfg.mode              = g_routingMode;
-
-    AodvTransport tx;
-    tx.sendRoutedHop = [](uint32_t from, uint32_t to, Ptr<Packet> pkt) {
-        if (to == UINT32_MAX || from >= g_rxSockets.size() || !g_rxSockets[from]) return;
-        PacketSocketAddress dst;
-        dst.SetSingleDevice(s_bleDevices.Get(from)->GetIfIndex());
-        dst.SetPhysicalAddress(s_bleDevices.Get(to)->GetAddress());
-        dst.SetProtocol(g_port);
-        g_rxSockets[from]->SendTo(pkt->Copy(), 0, dst);
-        s_ctx->txCount++;
-    };
-    tx.broadcastControl = [](uint32_t from, uint32_t exclude, Ptr<Packet> pkt) {
-        auto bbm = DynamicCast<BleNetDevice>(s_bleDevices.Get(from))->GetBBManager();
-        for (uint32_t j = 0; j < s_nodes.GetN(); ++j) {
-            if (j == from || j == exclude) continue;
-            Mac16Address addr = Mac16Address::ConvertFrom(s_bleDevices.Get(j)->GetAddress());
-            if (!bbm->LinkExists(addr)) continue;
-            PacketSocketAddress dst;
-            dst.SetSingleDevice(s_bleDevices.Get(from)->GetIfIndex());
-            dst.SetPhysicalAddress(s_bleDevices.Get(j)->GetAddress());
-            dst.SetProtocol(g_port);
-            g_rxSockets[from]->SendTo(pkt->Copy(), 0, dst);
-        }
-    };
-    tx.isConnected = [](uint32_t nodeId, uint32_t peerId) -> bool {
-        if (peerId >= s_nodes.GetN()) return false;
-        auto bbm = DynamicCast<BleNetDevice>(s_bleDevices.Get(nodeId))->GetBBManager();
-        Mac16Address addr = Mac16Address::ConvertFrom(s_bleDevices.Get(peerId)->GetAddress());
-        return bbm->LinkExists(addr);
-    };
-    static std::vector<std::unordered_set<uint64_t>> seenCache;
-    seenCache.assign(nNodes, {});
-    tx.seenInsert = [](uint32_t nodeId, uint64_t uid) -> bool {
-        if (nodeId >= seenCache.size()) return true;
-        return seenCache[nodeId].insert(uid).second;
-    };
-
-    s_engine.Init(cfg, tx);
-    s_engine.onDelivery = [](uint32_t nodeId, uint32_t pktSize, uint64_t owdUs) {
-        if (s_ctx->perPktDeliveryHook)
-            s_ctx->perPktDeliveryHook(nodeId, pktSize, owdUs);
-    };
-}
+// (RoutingCallbacks/MakeEngineCallbacks/InitEngine deleted in Phase 3c —
+// per-node engine is owned and configured by BleNode::CreateRoutingEngine,
+// invoked from StartApplication. The SimContext perPktDeliveryHook still
+// drives RtcDeliveryHook below; the engine fires it via onDelivery.)
 
 static void InstallBleNodes(uint32_t nNodes, const BleConfig& ble, const SimConfig& sim)
 {
     for (uint32_t i = 0; i < nNodes; ++i) {
         auto app = CreateObject<BleNode>();
         app->Configure(ble, sim, s_ctx, s_bleDevices, s_nodes);
-        app->SetRoutingCallbacks(MakeEngineCallbacks());
         s_nodes.Get(i)->AddApplication(app);
         app->SetStartTime(Seconds(0.0));
         app->SetStopTime(Seconds(sim.simTime + 0.5));
     }
-    s_engine.onRouteFound = [](uint32_t src, uint32_t dst,
-                               const std::vector<uint32_t>& path) {
-        auto* node = BleNode::GetInstance(src);
-        if (node) node->NotifyRouteFound(src, dst, path);
-    };
 }
 
-// ── SendSdu replacement: send via AodvEngine ─────────────────────────────
+// ── SendSdu replacement: hand to the per-node engine via RoutingManager ──
 static void SendSdu(uint32_t src, uint32_t dst, uint32_t seq,
                     Ptr<Packet> pkt, uint32_t srcTxUs)
 {
-    g_sduSentCount++;
-    s_engine.SendData(src, dst, seq, pkt, srcTxUs);
+    auto* node = BleNode::GetInstance(src);
+    if (node) node->GetRoutingManager().SendData(src, dst, seq, pkt, srcTxUs);
 }
 
 // ── Traffic tick functions ────────────────────────────────────────────────
 static void VideoTick()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime) return;
-    Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + g_gattOverhead);
+    Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
-    SendSdu(g_srcNode, g_dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
+    SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
     Simulator::Schedule(VIDEO_INTERVAL, &VideoTick);
 }
 
 static void AudioTick()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime) return;
-    Ptr<Packet> pkt = Create<Packet>(AUDIO_PKT_SZ + g_gattOverhead);
+    Ptr<Packet> pkt = Create<Packet>(AUDIO_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
-    SendSdu(g_srcNode, g_dstNode, AUDIO_SEQ_BASE + g_audioSeq++, pkt, nowUs);
+    SendSdu(s_sim.srcNode, s_sim.dstNode, AUDIO_SEQ_BASE + g_audioSeq++, pkt, nowUs);
     Simulator::Schedule(AUDIO_INTERVAL, &AudioTick);
 }
 
 static void ChatTick()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime) return;
-    Ptr<Packet> pkt = Create<Packet>(CHAT_PKT_SZ + g_gattOverhead);
+    Ptr<Packet> pkt = Create<Packet>(CHAT_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
-    SendSdu(g_srcNode, g_dstNode, CHAT_SEQ_BASE + g_chatSeq++, pkt, nowUs);
+    SendSdu(s_sim.srcNode, s_sim.dstNode, CHAT_SEQ_BASE + g_chatSeq++, pkt, nowUs);
     Simulator::Schedule(CHAT_INTERVAL, &ChatTick);
 }
 
 static void PingTick()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime) return;
-    Ptr<Packet> pkt = Create<Packet>(PING_PKT_SZ + g_gattOverhead);
+    Ptr<Packet> pkt = Create<Packet>(PING_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
-    SendSdu(g_srcNode, g_dstNode, PING_SEQ_BASE + g_pingSeq++, pkt, nowUs);
+    SendSdu(s_sim.srcNode, s_sim.dstNode, PING_SEQ_BASE + g_pingSeq++, pkt, nowUs);
     Simulator::Schedule(PING_INTERVAL, &PingTick);
 }
 
@@ -288,8 +196,8 @@ static void IdrBurst()
 {
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     for (uint32_t i = 0; i < IDR_FRAGMENTS; ++i) {
-        Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + g_gattOverhead);
-        SendSdu(g_srcNode, g_dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
+        Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
+        SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
         g_idrSent++;
     }
     if (g_enableVideo) Simulator::Schedule(VIDEO_INTERVAL, &VideoTick);
@@ -298,7 +206,7 @@ static void IdrBurst()
 static void Flow2Tick2()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime) return;
-    Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + g_gattOverhead);
+    Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     SendSdu(g_flow2Src2, g_flow2Dst2, VIDEO_SEQ_BASE + g_flow2Seq2++, pkt, nowUs);
     Simulator::Schedule(VIDEO_INTERVAL, &Flow2Tick2);
@@ -315,9 +223,6 @@ static void ScheduleRtcTraffic()
 }
 
 // ── BLE config for current TC ─────────────────────────────────────────────
-static BleConfig s_ble;
-static SimConfig s_sim;
-
 static void ApplyPhyMode(uint32_t phy)
 {
     BlePhy::PhyMode mode;
@@ -334,8 +239,8 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
 {
     s_simTime       = static_cast<double>(simTimeSec);
     s_dataStartTime = 3.0;
-    g_srcNode       = 0;
-    g_dstNode       = nNodes - 1;
+    s_sim.srcNode       = 0;
+    s_sim.dstNode       = nNodes - 1;
 
     s_ble.connIntervalUnits = g_tcCi;
     s_ble.noLoss            = !g_tcNoise;
@@ -360,11 +265,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ctx->perPktDeliveryHook = RtcDeliveryHook;
     s_ctx->AllocNodeVectors(nNodes);
 
-    g_nodeBleMacTx.assign(nNodes, 0);
-    g_nodeBleMacTxDrop.assign(nNodes, 0);
-    g_nodeBleMacRx.assign(nNodes, 0);
-    g_nodeBleMacRxErr.assign(nNodes, 0);
-    g_nodeTxWinSkip.assign(nNodes, 0);
+    // Phase 6f: legacy g_node*-vector resets removed (defs deleted above).
 
     s_nodes = NodeContainer();
     s_nodes.Create(nNodes);
@@ -380,9 +281,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
         DynamicCast<BleNetDevice>(s_bleDevices.Get(i))->SetMtu(600);
     PacketSocketHelper packetSocket;
     packetSocket.Install(s_nodes);
-    g_rxSockets.resize(nNodes);
 
-    InitEngine(nNodes, g_tcCi, g_tcClm);
     InstallBleNodes(nNodes, s_ble, s_sim);
 }
 
@@ -402,7 +301,7 @@ static void SetupLinearChain(uint32_t nNodes, double dist_m, uint32_t ciUnits,
 
 static void SetupGrid3x3(uint32_t ciUnits, uint32_t maxSlots = 4)
 {
-    g_srcNode = 0; g_dstNode = 8;
+    s_sim.srcNode = 0; s_sim.dstNode = 8;
     for (uint32_t row = 0; row < 3; ++row)
         for (uint32_t col = 0; col < 3; ++col)
             s_nodes.Get(row * 3 + col)->GetObject<MobilityModel>()->SetPosition(
@@ -426,9 +325,9 @@ static void SetupGrid3x3(uint32_t ciUnits, uint32_t maxSlots = 4)
 
 static void ScheduleRouteDiscovery()
 {
-    auto srcApp = DynamicCast<BleNode>(s_nodes.Get(g_srcNode)->GetApplication(0));
+    auto srcApp = DynamicCast<BleNode>(s_nodes.Get(s_sim.srcNode)->GetApplication(0));
     srcApp->GetRoutingManager().ScheduleDiscoveryWithRetries(
-        g_srcNode, g_dstNode, {0.7, 1.5, 2.5});
+        s_sim.srcNode, s_sim.dstNode, {0.7, 1.5, 2.5});
 }
 
 // ── Results printer ───────────────────────────────────────────────────────
@@ -527,7 +426,7 @@ static void SetupTC6(uint32_t rm) { CommonSetup(4, 30); g_enableVideo = g_enable
 static void SetupTC7(uint32_t rm) {
     uint32_t nNodes = 50; CommonSetup(nNodes, 60);
     g_enableVideo = true; g_tcCi = 40; s_ble.connIntervalUnits = 40;
-    g_srcNode = 0; g_dstNode = 49; s_dataStartTime = 15.0;
+    s_sim.srcNode = 0; s_sim.dstNode = 49; s_dataStartTime = 15.0;
     Ptr<UniformRandomVariable> rng = CreateObject<UniformRandomVariable>();
     rng->SetAttribute("Min", DoubleValue(0.0));
     rng->SetAttribute("Max", DoubleValue(100.0));
@@ -579,7 +478,7 @@ static void SetupTC13() { CommonSetup(9, 30); g_enableVideo = g_enableFlow2 = tr
     Simulator::Schedule(Seconds(s_dataStartTime + 5.0), &Flow2Tick2);
 }
 static void SetupTC14() { CommonSetup(5, 30); g_enableVideo = g_enableAudio = g_enableChat = true;
-    g_srcNode = 0; g_dstNode = 2; g_tcCi = 6; s_ble.connIntervalUnits = 6;
+    s_sim.srcNode = 0; s_sim.dstNode = 2; g_tcCi = 6; s_ble.connIntervalUnits = 6;
     s_nodes.Get(0)->GetObject<MobilityModel>()->SetPosition(Vector(0, 0, 0));
     s_nodes.Get(1)->GetObject<MobilityModel>()->SetPosition(Vector(10, 0, 0));
     s_nodes.Get(2)->GetObject<MobilityModel>()->SetPosition(Vector(20, 0, 0));
@@ -614,7 +513,7 @@ static void SetupTC16() { CommonSetup(4, 30);
 
 // ── GROUP E: Optimisation Validation ─────────────────────────────────────
 static void SetupTC17() { CommonSetup(6, 20); g_enableVideo = true;
-    g_srcNode = 0; g_dstNode = 2; g_tcCi = 6; s_ble.connIntervalUnits = 6;
+    s_sim.srcNode = 0; s_sim.dstNode = 2; g_tcCi = 6; s_ble.connIntervalUnits = 6;
     s_nodes.Get(0)->GetObject<MobilityModel>()->SetPosition(Vector(0, 0, 0));
     s_nodes.Get(1)->GetObject<MobilityModel>()->SetPosition(Vector(10, 0, 0));
     s_nodes.Get(2)->GetObject<MobilityModel>()->SetPosition(Vector(20, 0, 0));
@@ -669,7 +568,7 @@ static void SetupTC24() { CommonSetup(6, 30); g_enableVideo = true;
 static void SetupTC25() {
     uint32_t nNodes = 20; CommonSetup(nNodes, 60);
     g_enableVideo = true; g_tcCi = 40; s_ble.connIntervalUnits = 40;
-    g_srcNode = 0; g_dstNode = 19; s_dataStartTime = 10.0;
+    s_sim.srcNode = 0; s_sim.dstNode = 19; s_dataStartTime = 10.0;
     Ptr<UniformRandomVariable> rng = CreateObject<UniformRandomVariable>();
     rng->SetAttribute("Min", DoubleValue(0.0));
     rng->SetAttribute("Max", DoubleValue(60.0));
@@ -712,10 +611,10 @@ int main(int argc, char* argv[])
     cmd.Parse(argc, argv);
 
     switch (routingArg) {
-        case 0: g_routingMode = RoutingMode::FLOOD; break;
-        case 1: g_routingMode = RoutingMode::AODV;  break;
-        case 3: g_routingMode = RoutingMode::DSR;   break;
-        default: g_routingMode = RoutingMode::AOMDV; break;
+        case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
+        case 1: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::AODV);  break;
+        case 3: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::DSR);   break;
+        default: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::AOMDV); break;
     }
 
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode

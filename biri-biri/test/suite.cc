@@ -16,6 +16,8 @@
 //   grep '^RESULT' results_g*.txt | sort -t= -k2,2
 
 #define BLE_SUITE_SKIP_MAIN
+// Phase 6g: BLE_LEGACY_MIRROR_GLOBALS macro deleted along with BleNode.h's
+// gated mirror writes. Per-node engine dispatch is now universal.
 #include "ble-common.h"
 #include "../src/protocol/PacketTypes.h"
 #include "../src/mesh/MessageHandler.h"

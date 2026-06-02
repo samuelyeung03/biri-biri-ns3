@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Priority ACL Scheduling for Real-Time Communication over BLE Mesh</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@4.6.1/dist/reveal.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@4.6.1/dist/theme/black.min.css">
+<style>
+.reveal { font-size: 28px; }
+.reveal h1 { font-size: 1.8em; color: #58a6ff; }
+.reveal h2 { font-size: 1.4em; color: #58a6ff; }
+.reveal h3 { font-size: 1.1em; color: #79c0ff; }
+.reveal .subtitle { font-size: 0.7em; color: #8b949e; margin-top: 0.5em; }
+.reveal img { max-height: 55vh; border: 1px solid #30363d; border-radius: 8px; }
+.reveal table { font-size: 0.7em; margin: 0 auto; border-collapse: collapse; }
+.reveal th, .reveal td { border: 1px solid #30363d; padding: 8px 16px; }
+.reveal th { background: #161b22; color: #58a6ff; }
+.reveal td { background: #0d1117; }
+.reveal .fail { color: #f85149; }
+.reveal .pass { color: #3fb950; font-weight: bold; }
+.reveal strong { color: #ffa657; }
+.reveal .key-num { color: #ffa657; font-weight: bold; font-size: 1.1em; }
+.reveal ul { text-align: left; }
+.reveal li { margin-bottom: 0.4em; }
+.dilemma-box { background: #161b22; border: 2px solid #f85149; border-radius: 12px; padding: 1.5em; margin: 1em auto; max-width: 80%; }
+.solution-box { background: #0d2818; border: 2px solid #3fb950; border-radius: 12px; padding: 1.2em; margin: 0.8em auto; max-width: 85%; }
+</style>
+</head>
+<body>
+<div class="reveal">
+<div class="slides">
+
+<!-- Slide 1: Title -->
+<section>
+<h1>Priority ACL Scheduling for<br>Real-Time Communication over BLE Mesh</h1>
+<p class="subtitle">Achieving <span class="key-num">435 kbps</span>, <span class="key-num">36ms</span> latency, <span class="key-num">100% PDR</span> &mdash; spec-compliant</p>
+<p style="margin-top:2em;font-size:0.6em;color:#8b949e;">Samuel Yeung &bull; 2026</p>
+</section>
+
+<!-- Slide 2: The Problem -->
+<section>
+<h2>The Problem</h2>
+<ul>
+<li>Video RTC requirements: <strong>&lt;100ms latency</strong>, <strong>&gt;300 kbps</strong> throughput, <strong>&gt;95% PDR</strong></li>
+<li>BLE mesh: multi-hop, half-duplex, connection-oriented, TDM scheduling</li>
+<li>Designed for low-power sensors &mdash; not real-time video</li>
+</ul>
+<br>
+<h3>Can BLE mesh meet video RTC requirements?</h3>
+<p style="font-size:0.7em;color:#8b949e;">50-node random mesh &bull; 5-hop path &bull; 2M PHY &bull; spec-compliant</p>
+</section>
+
+<!-- Slide 3: Claim A -->
+<section>
+<h2>Claim A: High maxPeers Required for Connectivity</h2>
+<img src="[IMAGE_DATA]" alt="Connectivity vs maxPeers">
+<p style="font-size:0.7em;">50-node random mesh requires <strong>mp &ge; 5</strong> for reliable connectivity.<br>mp=2 is completely disconnected (0%).</p>
+</section>
+
+<!-- Slide 4: Claim B1 -->
+<section>
+<h2>Claim B1: High maxPeers Forces High Latency</h2>
+<img src="[IMAGE_DATA]" alt="OWD at minimum feasible CI">
+<p style="font-size:0.7em;">Each mp has a minimum feasible CI (slot overlap physics).<br>Even at best CI, <strong>no mp reliably achieves &lt;100ms OWD</strong>.</p>
+</section>
+
+<!-- Slide 5: Claim B2 -->
+<section>
+<h2>Claim B2: High maxPeers Kills Throughput</h2>
+<img src="[IMAGE_DATA]" alt="Throughput vs maxPeers">
+<p style="font-size:0.7em;">Throughput &prop; 1/(mp+1) &mdash; slot sharing tax.<br>mp=6 (needed for connectivity): only <strong>160 kbps</strong> (fails &gt;300 kbps requirement).</p>
+</section>
+
+<!-- Slide 6: The Dilemma -->
+<section>
+<h2>The Dilemma</h2>
+<div class="dilemma-box">
+<ul>
+<li>Need <strong>mp &ge; 5</strong> for connectivity &rarr; forces <strong>CI &ge; 17.5ms</strong></li>
+<li>CI &ge; 17.5ms &rarr; <span class="fail">OWD &gt; 100ms (fails latency)</span></li>
+<li>mp &ge; 5 &rarr; <span class="fail">throughput &lt; 200 kbps (fails throughput)</span></li>
+</ul>
+</div>
+<br>
+<h3 style="color:#f85149;">No global CI setting can satisfy all three requirements simultaneously.</h3>
+<p style="font-size:0.7em;color:#8b949e;">The mesh needs many peers, but many peers destroy per-link performance.</p>
+</section>
+
+<!-- Slide 7: Claim C -->
+<section>
+<h2>Claim C: Naive CI Reduction Makes It Worse</h2>
+<img src="[IMAGE_DATA]" alt="Highway-only fails">
+<p style="font-size:0.7em;">Reducing path CI without priority: <span class="fail">0.9 kbps, 20% PDR</span>.<br>Fast-firing path link starves itself (slot too small) and blocks propagation.</p>
+</section>
+
+<!-- Slide 8: The Solution -->
+<section>
+<h2>The Solution: Priority Path Scheduling</h2>
+<div class="solution-box">
+<p><strong>Three spec-compliant mechanisms:</strong></p>
+<ol style="text-align:left;">
+<li><strong>Per-connection CI update</strong> &mdash; LL_CONNECTION_UPDATE_IND<br><span style="font-size:0.8em;color:#8b949e;">Path links get CI=7.5ms; background stays at CI=17.5ms</span></li>
+<li><strong>Controller priority</strong> &mdash; path CEs get dedicated 3.5ms window, preempt background<br><span style="font-size:0.8em;color:#8b949e;">Guarantees TX time even when slots overlap</span></li>
+<li><strong>Anchor staggering</strong> &mdash; hops fire sequentially within one CI<br><span style="font-size:0.8em;color:#8b949e;">Packet traverses full path in a single CI period</span></li>
+</ol>
+</div>
+<p style="font-size:0.7em;color:#3fb950;">All standard BLE 5.0+ &mdash; no spec extensions needed.</p>
+</section>
+
+<!-- Slide 9: Claim D -->
+<section>
+<h2>Claim D: Priority Scheduling Works</h2>
+<img src="[IMAGE_DATA]" alt="Priority scheduling vs alternatives">
+<p style="font-size:0.7em;">Baseline: <span class="fail">4.1 kbps</span> | Highway-only: <span class="fail">0.9 kbps</span> | <span class="pass">Priority: 435 kbps</span><br><strong>100x improvement</strong> over baseline, fully spec-compliant.</p>
+</section>
+
+<!-- Slide 10: Claim E -->
+<section>
+<h2>Claim E: Final Result</h2>
+<img src="[IMAGE_DATA]" alt="Final result">
+<p style="font-size:0.7em;"><span class="pass">435 kbps &bull; 36ms OWD &bull; 100% PDR</span><br>50-node mesh, 5-hop path, 2M PHY, L2CAP fragmentation (251B PDU limit).<br><strong>Meets ALL video RTC requirements.</strong></p>
+</section>
+
+<!-- Slide 11: Elimination Summary -->
+<section>
+<h2>Why It Is the ONLY Solution</h2>
+<table>
+<tr><th>Alternative</th><th>Result</th><th>Verdict</th></tr>
+<tr><td>Lower global CI</td><td>Infeasible at mp&ge;5 (slot overlap)</td><td class="fail">FAILS</td></tr>
+<tr><td>Lower maxPeers</td><td>Disconnected mesh (0% at mp=2)</td><td class="fail">FAILS</td></tr>
+<tr><td>Naive CI reduction</td><td>0.9 kbps, 20% PDR</td><td class="fail">FAILS</td></tr>
+<tr><td>Flood routing</td><td>8.7x worse OWD, collapses at scale</td><td class="fail">FAILS</td></tr>
+<tr><td style="color:#3fb950;font-weight:bold;">Priority scheduling</td><td style="color:#3fb950;">435 kbps, 36ms, 100% PDR</td><td class="pass">PASSES</td></tr>
+</table>
+<br>
+<p style="font-size:0.8em;">Every alternative is eliminated by physics or spec constraints.<br><strong>Priority ACL scheduling is the only viable path.</strong></p>
+</section>
+
+<!-- Slide 12: Implementation -->
+<section>
+<h2>Implementation &amp; Future Work</h2>
+<ul>
+<li><strong>Implementable today</strong> &mdash; Zephyr/nRF SoftDevice already supports connection priorities</li>
+<li><strong>1:1 mapping</strong> to bitchat-RTC Android app architecture</li>
+<li><strong>Validated</strong> in ns-3 with real BLE timing constraints (1.25ms CI units, IFS, PHY rates)</li>
+</ul>
+<br>
+<h3>Future Work</h3>
+<ul>
+<li>Adaptive credit-based flow control</li>
+<li>Mobility-aware path maintenance</li>
+<li>Multi-flow spatial multiplexing (CLM)</li>
+</ul>
+</section>
+
+</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/reveal.js@4.6.1/dist/reveal.min.js"></script>
+<script>Reveal.initialize({hash:true,transition:'slide',slideNumber:true});</script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+RESULT routing=AODV maxPeers=2 ci=12 seed=1 pdr=0.0 owd_ms=0.0 hops=0.0 tput_kbps=0.0 tx=0 rx=0 links=50 skip=20

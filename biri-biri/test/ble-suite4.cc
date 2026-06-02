@@ -29,21 +29,9 @@
 using namespace ns3;
 
 // ── Globals required by BleNode.h ────────────────────────────────────────
-uint32_t g_srcNode       = 0;
-uint32_t g_dstNode       = 2;
-bool     g_dstRelay      = false;
-uint16_t g_port          = 5000;
-RoutingMode g_routingMode = RoutingMode::AOMDV;
-Time     g_sourceInterval = MilliSeconds(5);
-uint32_t g_sourceSeq     = 0;
-uint32_t g_sduSentCount  = 0;
-uint32_t g_gattOverhead  = 7;
-std::vector<Ptr<Socket>> g_rxSockets;
-std::vector<uint32_t> g_nodeBleMacTx;
-std::vector<uint32_t> g_nodeBleMacTxDrop;
-std::vector<uint32_t> g_nodeBleMacRx;
-std::vector<uint32_t> g_nodeBleMacRxErr;
-std::vector<uint32_t> g_nodeTxWinSkip;
+// (Phase 3 Pass A fix #1: dropped — this suite is fully migrated to the
+// per-node engine + s_ctx counters. BLE_LEGACY_GLOBALS is NOT defined,
+// so BleNode.h's mirror writes are excluded from this TU.)
 
 static constexpr int RELAY_MAX_RETRIES = 7;
 struct RelayEntry {
@@ -57,97 +45,24 @@ struct RelayEntry {
 static NodeContainer       s_nodes;
 static NetDeviceContainer  s_bleDevices;
 static std::shared_ptr<SimContext> s_ctx;
-static AodvEngine          s_engine;
+static BleConfig           s_ble;
+static SimConfig           s_sim;
 
 static uint64_t s_delivered    = 0;
 static uint64_t s_latencySumUs = 0;
 
-// Forward declarations
-static void HandleAodvRreq(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvRrep(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvRerr(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleAodvCiReduce(uint32_t nodeId, Ptr<Packet> pkt);
-static void HandleDsrRreq(uint32_t, Ptr<Packet>) {}
-static void HandleDsrRrep(uint32_t, Ptr<Packet>) {}
-static void HandleDsrData(uint32_t, Ptr<Packet>) {}
+// Phase 6g: legacy Handle* stubs deleted along with BleNode.h's legacy
+// dispatch branch.
 
 #include "../src/mesh/BleNode.h"
 #include "../src/mesh/ConnectionManager.h"
 
-// ── AODV dispatch ────────────────────────────────────────────────────────
-static void HandleAodvRreq(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleRreq(nodeId, pkt); }
-static void HandleAodvRrep(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleRrep(nodeId, pkt); }
-static void HandleAodvRerr(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleRerr(nodeId, pkt); }
-static void HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleData(nodeId, pkt); }
-static void HandleAodvCiReduce(uint32_t nodeId, Ptr<Packet> pkt) { s_engine.HandleCiReduce(nodeId, pkt); }
+// (s_engine, InitEngine, MakeEngineCallbacks dispatch removed in
+// Phase 3c.4 — replaced by the per-node engine owned by BleNode.)
 
-static void DeliveryHook(uint32_t nodeId, uint32_t, uint64_t owdUs)
+static void DeliveryHook(uint32_t nodeId, uint32_t, uint64_t owdUs, uint8_t)
 {
-    if (nodeId == g_dstNode) { s_delivered++; s_latencySumUs += owdUs; }
-}
-
-static RoutingCallbacks MakeEngineCallbacks()
-{
-    RoutingCallbacks cb;
-    cb.sendRreq = [](uint32_t src, uint32_t dst) { s_engine.SendRreq(src, dst); };
-    cb.sendData = [](uint32_t src, uint32_t dst, uint32_t seq,
-                     Ptr<Packet> pkt, uint32_t srcTxUs) {
-        s_engine.SendData(src, dst, seq, pkt, srcTxUs);
-    };
-    cb.getNextHop = [](uint32_t src, uint32_t dst) -> uint32_t {
-        return s_engine.GetNextHop(src, dst);
-    };
-    cb.hasRoute = [](uint32_t src, uint32_t dst) -> bool {
-        return s_engine.HasRoute(src, dst);
-    };
-    return cb;
-}
-
-static void InitEngine(uint32_t nNodes, uint32_t ci)
-{
-    AodvEngine::Config cfg;
-    cfg.nNodes             = nNodes;
-    cfg.connIntervalUnits  = ci;
-    cfg.maxTtl             = 10;
-    cfg.mode               = RoutingMode::AOMDV;
-
-    AodvTransport tx;
-    tx.sendRoutedHop = [](uint32_t from, uint32_t to, Ptr<Packet> pkt) {
-        if (to == UINT32_MAX || from >= g_rxSockets.size() || !g_rxSockets[from]) return;
-        PacketSocketAddress dst;
-        dst.SetSingleDevice(s_bleDevices.Get(from)->GetIfIndex());
-        dst.SetPhysicalAddress(s_bleDevices.Get(to)->GetAddress());
-        dst.SetProtocol(g_port);
-        g_rxSockets[from]->SendTo(pkt->Copy(), 0, dst);
-        s_ctx->txCount++;
-    };
-    tx.broadcastControl = [](uint32_t from, uint32_t exclude, Ptr<Packet> pkt) {
-        auto bbm = DynamicCast<BleNetDevice>(s_bleDevices.Get(from))->GetBBManager();
-        for (uint32_t j = 0; j < s_nodes.GetN(); ++j) {
-            if (j == from || j == exclude) continue;
-            Mac16Address addr = Mac16Address::ConvertFrom(s_bleDevices.Get(j)->GetAddress());
-            if (!bbm->LinkExists(addr)) continue;
-            PacketSocketAddress dst;
-            dst.SetSingleDevice(s_bleDevices.Get(from)->GetIfIndex());
-            dst.SetPhysicalAddress(s_bleDevices.Get(j)->GetAddress());
-            dst.SetProtocol(g_port);
-            g_rxSockets[from]->SendTo(pkt->Copy(), 0, dst);
-        }
-    };
-    tx.isConnected = [](uint32_t nodeId, uint32_t peerId) -> bool {
-        if (peerId >= s_nodes.GetN()) return false;
-        auto bbm = DynamicCast<BleNetDevice>(s_bleDevices.Get(nodeId))->GetBBManager();
-        Mac16Address addr = Mac16Address::ConvertFrom(s_bleDevices.Get(peerId)->GetAddress());
-        return bbm->LinkExists(addr);
-    };
-    tx.seenInsert = [](uint32_t, uint64_t) -> bool { return true; };
-
-    s_engine.Init(cfg, tx);
-    s_engine.onDelivery = [](uint32_t nodeId, uint32_t pktSize, uint64_t owdUs) {
-        if (s_ctx->perPktDeliveryHook)
-            s_ctx->perPktDeliveryHook(nodeId, pktSize, owdUs);
-    };
+    if (nodeId == s_sim.dstNode) { s_delivered++; s_latencySumUs += owdUs; }
 }
 
 static void InstallBleNodes(const BleConfig& ble, const SimConfig& sim)
@@ -155,16 +70,10 @@ static void InstallBleNodes(const BleConfig& ble, const SimConfig& sim)
     for (uint32_t i = 0; i < sim.nNodes; ++i) {
         auto app = CreateObject<BleNode>();
         app->Configure(ble, sim, s_ctx, s_bleDevices, s_nodes);
-        app->SetRoutingCallbacks(MakeEngineCallbacks());
         s_nodes.Get(i)->AddApplication(app);
         app->SetStartTime(Seconds(0.0));
         app->SetStopTime(Seconds(sim.simTime + 0.5));
     }
-    s_engine.onRouteFound = [](uint32_t src, uint32_t dst,
-                               const std::vector<uint32_t>& path) {
-        auto* node = BleNode::GetInstance(src);
-        if (node) node->NotifyRouteFound(src, dst, path);
-    };
 }
 
 int main(int argc, char* argv[])
@@ -192,33 +101,27 @@ int main(int argc, char* argv[])
     uint32_t bgCi   = biriBiri ? CI_DEEP_SLP : CI_STANDARD;
     double dataStartTime = 2.0;
 
-    g_sourceInterval = MilliSeconds(5.0);
+    s_sim.sourceInterval = MilliSeconds(5.0);
 
-    BleConfig ble;
-    ble.connIntervalUnits = dataCi;
-    ble.noLoss            = true;
-    ble.txWindowMs        = 2.5;
-    ble.maxConn           = numBgPeers + 2;
-    ble.biriBiri          = biriBiri;
-    ble.bgCiMult          = 0.0;
+    s_ble.connIntervalUnits = dataCi;
+    s_ble.noLoss            = true;
+    s_ble.txWindowMs        = 2.5;
+    s_ble.maxConn           = numBgPeers + 2;
+    s_ble.biriBiri          = biriBiri;
+    s_ble.bgCiMult          = 0.0;
 
-    SimConfig sim;
-    sim.nNodes        = nNodes;
-    sim.simTime       = static_cast<double>(simTimeSec);
-    sim.packetSize    = pktSz;
-    sim.ttl           = 4;
-    sim.routingMode   = 2;
-    sim.dataStartTime = dataStartTime;
+    s_sim.nNodes        = nNodes;
+    s_sim.simTime       = static_cast<double>(simTimeSec);
+    s_sim.packetSize    = pktSz;
+    s_sim.ttl           = 4;
+    s_sim.routingMode   = static_cast<uint32_t>(RoutingMode::AOMDV);
+    s_sim.dataStartTime = dataStartTime;
+    s_sim.srcNode       = 0;
+    s_sim.dstNode       = 2;
 
     s_ctx = std::make_shared<SimContext>();
     s_ctx->perPktDeliveryHook = DeliveryHook;
     s_ctx->AllocNodeVectors(nNodes);
-
-    g_nodeBleMacTx.assign(nNodes, 0);
-    g_nodeBleMacTxDrop.assign(nNodes, 0);
-    g_nodeBleMacRx.assign(nNodes, 0);
-    g_nodeBleMacRxErr.assign(nNodes, 0);
-    g_nodeTxWinSkip.assign(nNodes, 0);
 
     RngSeedManager::SetSeed(1);
     RngSeedManager::SetRun(1);
@@ -247,17 +150,15 @@ int main(int argc, char* argv[])
         DynamicCast<BleNetDevice>(s_bleDevices.Get(i))->SetMtu(600);
     PacketSocketHelper packetSocket;
     packetSocket.Install(s_nodes);
-    g_rxSockets.resize(nNodes);
 
-    InitEngine(nNodes, dataCi);
-    InstallBleNodes(ble, sim);
+    InstallBleNodes(s_ble, s_sim);
 
     const uint32_t maxConnsN1 = numBgPeers + 2;
     const uint32_t MS = maxConnsN1 + 1;
     const uint32_t maxSlotsAudio = std::max(
         2u, std::min(MS,
              static_cast<uint32_t>(dataCi * 1250u /
-                 (static_cast<uint32_t>(ble.txWindowMs * 1000.0) + 1))));
+                 (static_cast<uint32_t>(s_ble.txWindowMs * 1000.0) + 1))));
 
     std::cout << "[suite4] numBgPeers=" << numBgPeers
               << "  dataCi=" << (dataCi * 1.25) << "ms"
@@ -266,33 +167,33 @@ int main(int argc, char* argv[])
               << "  maxSlotsAudio=" << maxSlotsAudio
               << "  MS=" << MS << "\n";
 
-    Simulator::Schedule(MilliSeconds(200), [maxSlotsAudio, MS, dataCi, bgCi, numBgPeers, &ble]() {
-        CreateLink(0, 1, dataCi, s_bleDevices, ble, s_ctx, 0, maxSlotsAudio);
-        CreateLink(1, 2, dataCi, s_bleDevices, ble, s_ctx, 1, maxSlotsAudio);
+    Simulator::Schedule(MilliSeconds(200), [maxSlotsAudio, MS, dataCi, bgCi, numBgPeers]() {
+        CreateLink(0, 1, dataCi, s_bleDevices, s_ble, s_ctx, 0, maxSlotsAudio);
+        CreateLink(1, 2, dataCi, s_bleDevices, s_ble, s_ctx, 1, maxSlotsAudio);
         for (uint32_t k = 0; k < numBgPeers; ++k)
-            CreateLink(1, 3 + k, bgCi, s_bleDevices, ble, s_ctx, 2 + k, MS);
+            CreateLink(1, 3 + k, bgCi, s_bleDevices, s_ble, s_ctx, 2 + k, MS);
     });
 
     auto srcApp = DynamicCast<BleNode>(s_nodes.Get(0)->GetApplication(0));
     srcApp->GetRoutingManager().ScheduleDiscoveryWithRetries(0, 2, {0.5, 1.0, 1.5});
     srcApp->ScheduleSourceWithRouteWait(dataStartTime);
 
-    Simulator::Stop(Seconds(sim.simTime + 0.5));
+    Simulator::Stop(Seconds(s_sim.simTime + 0.5));
     Simulator::Run();
     Simulator::Destroy();
 
     // ── Results ──────────────────────────────────────────────────────────
-    double dataDurS = std::max(0.01, sim.simTime - dataStartTime);
+    double dataDurS = std::max(0.01, s_sim.simTime - dataStartTime);
     double bitrateKbps = static_cast<double>(s_delivered) * pktSz * 8.0 / 1000.0 / dataDurS;
-    uint64_t n1Skip = g_nodeTxWinSkip[1];
-    uint64_t n1Drop = g_nodeBleMacTxDrop[1];
+    uint64_t n1Skip = s_ctx->nodeTxWinSkip[1];
+    uint64_t n1Drop = s_ctx->nodeBleMacTxDrop[1];
 
     std::cout << "\n[suite4] Throughput Ceiling Results:\n";
     std::cout << "  numBgPeers    : " << numBgPeers << "\n";
     std::cout << "  RunType       : " << (biriBiri ? "Biribiri" : "Standard") << "\n";
     std::cout << "  data_CI       : " << (dataCi * 1.25) << " ms\n";
     std::cout << "  bg_CI         : " << (bgCi * 1.25) << " ms\n";
-    std::cout << "  pkts_tx       : " << g_sourceSeq << "\n";
+    std::cout << "  pkts_tx       : " << s_ctx->sourceSeq << "\n";
     std::cout << "  pkts_rx       : " << s_delivered << "\n";
     std::cout << "  bitrate       : " << std::fixed << std::setprecision(1)
               << bitrateKbps << " kbps\n";
@@ -306,16 +207,16 @@ int main(int argc, char* argv[])
               << " run=" << (biriBiri ? "Biribiri" : "Standard")
               << " numBgPeers=" << numBgPeers
               << " bitrate_kbps=" << std::fixed << std::setprecision(1) << bitrateKbps
-              << " pkts_tx=" << g_sourceSeq
+              << " pkts_tx=" << s_ctx->sourceSeq
               << " pkts_rx=" << s_delivered
               << " n1_skip=" << n1Skip
               << " n1_drop=" << n1Drop << "\n";
 
     std::cout << "RESULT label=" << label
-              << " sent=" << g_sourceSeq
+              << " sent=" << s_ctx->sourceSeq
               << " delivered=" << s_delivered
               << " PDR=" << std::setprecision(1)
-              << (g_sourceSeq > 0 ? 100.0 * s_delivered / g_sourceSeq : 0.0) << "%\n";
+              << (s_ctx->sourceSeq > 0 ? 100.0 * s_delivered / s_ctx->sourceSeq : 0.0) << "%\n";
 
     BleNode::ClearRegistry();
     return 0;
