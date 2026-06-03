@@ -344,4 +344,44 @@ public:
     {
         UpdateLinkCI(peerId, newCiUnits);
     }
+
+    // CUAP (H-2026-06-04): install a Window-Offset-only pending update on the
+    // forward LM toward `peerId`, mirroring LL_CONNECTION_UPDATE_IND atomically
+    // on both endpoints. CI is passed through unchanged. Caller (BleNode::
+    // InstallCuapAnchors) has already back-solved `offset` from each path-LM's
+    // own GetNextCeAnchor() so the post-Instant CE lands at the per-hop pinned
+    // target. Skips silently if no LM exists toward peerId, or if a pending
+    // update is already in flight on either side (race-free).
+    void InstallCuapAnchorForLink(uint32_t peerId, ns3::Time ci, ns3::Time offset)
+    {
+        using namespace ns3;
+        auto it = m_peerAddrMap.find(peerId);
+        if (it == m_peerAddrMap.end()) return;
+
+        const Mac16Address& peerAddr = it->second;
+        auto myBbm = DynamicCast<BleNetDevice>(
+                         m_bleDevices->Get(m_selfId))->GetBBManager();
+        if (!myBbm) return;
+        auto lm = myBbm->GetLinkManager(peerAddr);
+        if (!lm || lm->HasPendingUpdate()) return;
+
+        // Master side: instant = local counter + 2 (mirrors UpdateConnInterval
+        // and UpdateSingleConnInterval at ble-link-manager.cc:824,844 — the
+        // pre-existing simulator relaxation of LL_CONNECTION_UPDATE_IND's
+        // Instant ≥ 6-CE safety margin).
+        uint16_t instant = static_cast<uint16_t>(lm->GetConnEventCounter() + 2);
+        lm->SetPendingUpdate(instant, ci, offset);
+
+        // Slave side: same (instant, ci, offset). Both endpoints share the
+        // simulator clock so they reach the same connEventCounter at the same
+        // simulator time per ble-link-manager.cc:773-776 → atomic apply.
+        Mac16Address selfAddr = Mac16Address::ConvertFrom(
+            m_bleDevices->Get(m_selfId)->GetAddress());
+        auto peerBbm = DynamicCast<BleNetDevice>(
+                           m_bleDevices->Get(peerId))->GetBBManager();
+        if (!peerBbm) return;
+        auto lmPeer = peerBbm->GetLinkManager(selfAddr);
+        if (!lmPeer || lmPeer->HasPendingUpdate()) return;
+        lmPeer->SetPendingUpdate(instant, ci, offset);
+    }
 };
