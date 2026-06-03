@@ -122,6 +122,10 @@ public:
                           const std::vector<uint32_t>& path)
     {
         m_routingManager.NotifyRouteFound(src, dst, path);
+        // CUAP (H-2026-06-04): one-shot per route-commit. Walker is gated on
+        // m_ble.connUpdateAnchorPipeline internally so default-off is byte-
+        // identical (no LM/BBM access at all when off).
+        InstallCuapAnchors(path);
     }
 
     // Schedule source data pump that waits for route before sending.
