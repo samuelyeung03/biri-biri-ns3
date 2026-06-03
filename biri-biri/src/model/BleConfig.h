@@ -61,4 +61,12 @@ struct BleConfig
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.
     uint32_t clmMax                = 0;
+
+    // ── Connection-Update Anchor Pipelining (CUAP, H-2026-06-04) ────────
+    // When true, on every AODV/AOMDV route-commit the source walks the
+    // committed path and installs LL_CONNECTION_UPDATE_IND-style pending
+    // updates on each downstream forward LM (i = 1..H-1) so its post-Instant
+    // CE anchor lands at hop_index × S relative to the source anchor.
+    // Default false → byte-identical to baseline (walker short-circuits).
+    bool     connUpdateAnchorPipeline = false;
 };
