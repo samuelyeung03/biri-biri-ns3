@@ -194,6 +194,94 @@ public:
         }
     }
 
+    // ── CUAP (H-2026-06-04) ──────────────────────────────────────────────
+    // Count edges in `path` that are incident to `nodeId`. Used to derive the
+    // per-relay slotStep N (number of path-adjacent peers at this node).
+    // Mirrors UpdatePathCI's pathPeers map shape (lines 156-161 above).
+    uint32_t CountPathPeersAt(const std::vector<uint32_t>& path,
+                               uint32_t nodeId) const
+    {
+        uint32_t k = 0;
+        for (std::size_t i = 0; i + 1 < path.size(); ++i)
+        {
+            if (path[i]     == nodeId) ++k;
+            if (path[i + 1] == nodeId) ++k;
+        }
+        return k;
+    }
+
+    // CUAP installer. After AODV/AOMDV route-commit, walk downstream forward
+    // LMs (i = 1..H-1) and install LL_CONNECTION_UPDATE_IND-style pending
+    // updates so each relay's post-Instant CE lands at hop_index × S relative
+    // to the source anchor. Per the iter-1 algebra: read each path-LM's own
+    // GetNextCeAnchor() then back-solve the Window Offset that pins the post-
+    // Instant first-CE-anchor to T_source_anchor + i × S.
+    //
+    // Default-off byte-identity gate: short-circuits on flag-off as the very
+    // first statement, before any LM/BBM access.
+    void InstallCuapAnchors(const std::vector<uint32_t>& path)
+    {
+        using namespace ns3;
+        if (!m_ble.connUpdateAnchorPipeline) return;
+        if (path.size() < 3) return;       // need at least one downstream hop
+
+        auto* srcNode = BleNode::GetInstance(path[0]);
+        if (!srcNode) return;
+        Time T_src_anc = srcNode->GetNextOutboundCeAnchor(path[1]);
+        if (T_src_anc == Time(0)) return;  // no pending CE → safe no-op
+
+        for (uint32_t i = 1; i + 1 < path.size(); ++i)
+        {
+            auto* relay = BleNode::GetInstance(path[i]);
+            if (!relay) continue;
+
+            auto bbm = DynamicCast<BleNetDevice>(
+                           m_bleDevices->Get(path[i]))->GetBBManager();
+            if (!bbm) continue;
+            Mac16Address peerAddr = Mac16Address::ConvertFrom(
+                m_bleDevices->Get(path[i + 1])->GetAddress());
+            auto lm = bbm->GetLinkManager(peerAddr);
+            if (!lm || lm->HasPendingUpdate()) continue;
+
+            Time CI = lm->GetConnInterval();
+            if (CI <= MicroSeconds(0)) continue;
+
+            uint32_t kSelf = relay->CountPathPeersAt(path, path[i]);
+            uint32_t N     = (kSelf > 0) ? kSelf : 1u;
+            uint64_t S_us  = (CI.GetMicroSeconds() / N / 1250u) * 1250u;
+            if (S_us == 0) continue;
+            Time S = MicroSeconds(S_us);
+
+            Time T_target = T_src_anc + i * S;
+            Time T_pre    = relay->GetNextOutboundCeAnchor(path[i + 1]);
+            if (T_pre == Time(0)) continue;
+            // Pass-0 iter-1 adjudication: actual T_Instant_CE = T_pre + 1×CI
+            // (counter+2 with current counter+1 already scheduled at T_pre).
+            // Formula is mod-CI invariant → adding +2*CI vs +1*CI yields the
+            // same offset. Use +2*CI to stay aligned with the design plan.
+            Time T_Instant = T_pre + 2 * CI;
+
+            int64_t raw_us = (T_target - T_Instant - MicroSeconds(1250))
+                                .GetMicroSeconds();
+            int64_t ci_us  = static_cast<int64_t>(CI.GetMicroSeconds());
+            int64_t mod_us = ((raw_us % ci_us) + ci_us) % ci_us;
+            // 1.25 ms granularity round-down (BLE Window Offset granularity,
+            // ble-spec-constraints.md:70).
+            Time offset_i = MicroSeconds((mod_us / 1250) * 1250);
+
+            std::cerr << "[CUAP] relay=" << path[i] << "->" << path[i + 1]
+                      << " i=" << i
+                      << " T_src_anc=" << T_src_anc.GetMicroSeconds() << "us"
+                      << " T_pre=" << T_pre.GetMicroSeconds() << "us"
+                      << " S=" << S_us << "us"
+                      << " offset=" << offset_i.GetMicroSeconds() << "us"
+                      << " instant=+2 ci=" << CI.GetMicroSeconds() << "us\n";
+
+            relay->m_connManager.GetClient()
+                 .InstallCuapAnchorForLink(path[i + 1], CI, offset_i);
+        }
+    }
+
     // Update CI on slave-side non-path links by reaching their master nodes.
     // Uses SetConnInterval (no CE reschedule) to avoid disrupting master nodes.
     void UpdateSlaveNonPathLinks(uint32_t nodeId,
