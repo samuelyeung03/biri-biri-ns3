@@ -273,14 +273,6 @@ public:
             // ble-spec-constraints.md:70).
             Time offset_i = MicroSeconds((mod_us / 1250) * 1250);
 
-            std::cerr << "[CUAP] relay=" << path[i] << "->" << path[i + 1]
-                      << " i=" << i
-                      << " T_src_anc=" << T_src_anc.GetMicroSeconds() << "us"
-                      << " T_pre=" << T_pre.GetMicroSeconds() << "us"
-                      << " S=" << S_us << "us"
-                      << " offset=" << offset_i.GetMicroSeconds() << "us"
-                      << " instant=+2 ci=" << CI.GetMicroSeconds() << "us\n";
-
             relay->m_connManager.GetClient()
                  .InstallCuapAnchorForLink(path[i + 1], CI, offset_i);
         }
