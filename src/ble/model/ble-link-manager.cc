@@ -739,6 +739,37 @@ namespace ns3 {
       return Simulator::Now () + Simulator::GetDelayLeft (m_nextWindow);
     }
 
+   Time
+    BleLinkManager::GetExpectedSlotTime (void)
+    {
+      // AGV (H-2026-06-04): mirrors the slotTime block in
+      // StartTransmitWindow (lines 1162-1179) without any side effects.
+      // Used by app-layer codec policy (AGV) to project the per-CE budget
+      // available on the source→relay-1 LM before deciding whether to
+      // emit the enhancement SDU. Read-only — no m_* mutation, no
+      // Simulator::Schedule. Non-const because the underlying GetBBManager /
+      // GetConnInterval / GetTransmitWindowSize accessors aren't const.
+      auto bbm = this->GetBBManager ();
+      if (!bbm) return Time (0);
+      if (m_superframeManaged || m_cigManaged)
+      {
+        return GetTransmitWindowSize ();
+      }
+      int numLinks = 0;
+      for (auto& lm2 : bbm->GetAllLinkManagers ())
+      {
+        if (lm2->GetExpectedRole () == MASTER_ROLE ||
+            lm2->GetExpectedRole () == SLAVE_ROLE)
+          numLinks++;
+      }
+      if (numLinks < 2) numLinks = 2;
+      Time slotTime = GetConnInterval () / numLinks;
+      // Match StartTransmitWindow's CIG-coexistence cap.
+      if (bbm->HasCig ())
+        slotTime = std::min (slotTime, GetTransmitWindowSize ());
+      return slotTime;
+    }
+
    void
      BleLinkManager::SetMyLastMD (bool md)
      {

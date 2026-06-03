@@ -208,8 +208,10 @@ namespace ns3 {
       // counted across MASTER_ROLE/SLAVE_ROLE LMs on the same BBM (further
       // capped to GetTransmitWindowSize() when the BBM has a CIG).
       // Read-only — no m_* mutation, no Simulator::Schedule. Returns Time(0)
-      // when the BBM is unavailable.
-      Time GetExpectedSlotTime (void) const;
+      // when the BBM is unavailable. Non-const because the underlying
+      // GetBBManager / GetConnInterval / GetTransmitWindowSize accessors
+      // are non-const in this codebase (mirrors AAS plumbing pattern).
+      Time GetExpectedSlotTime (void);
 
       /*
        * Returns true if 'thisTime' is inside the transmitWindow
