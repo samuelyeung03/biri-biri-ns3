@@ -760,6 +760,30 @@ public:
         return lm->GetNextCeAnchor();
     }
 
+    // AGV (H-2026-06-04): read-only — returns the projected per-CE slotTime
+    // that the outbound LM toward `toPeerNodeId` would be assigned at its
+    // next StartTransmitWindow firing (BleLinkManager::GetExpectedSlotTime).
+    // Used by AGV codec policy in ble-suite-rtc to project source→relay-1
+    // residual budget before deciding whether to emit the enhancement SDU.
+    // Returns Time(0) when there is no LM toward that peer or the BBM is
+    // missing. Sibling to GetNextOutboundCeAnchor; same Mac16Address
+    // resolve pattern. Stateless; does not modify any LL/BBM/LM state.
+    ns3::Time GetExpectedSlotTimeFor(uint32_t toPeerNodeId) const
+    {
+        using namespace ns3;
+        if (!m_bleDevices || toPeerNodeId >= m_sim.nNodes) return Time(0);
+        uint32_t selfId = GetNode()->GetId();
+        if (toPeerNodeId == selfId) return Time(0);
+        auto bbm = DynamicCast<BleNetDevice>(
+                       m_bleDevices->Get(selfId))->GetBBManager();
+        if (!bbm) return Time(0);
+        Mac16Address peerAddr = Mac16Address::ConvertFrom(
+            m_bleDevices->Get(toPeerNodeId)->GetAddress());
+        Ptr<BleLinkManager> lm = bbm->GetLinkManager(peerAddr);
+        if (!lm) return Time(0);
+        return lm->GetExpectedSlotTime();
+    }
+
     // ── BLE MAC trace callbacks ──────────────────────────────────────────
     // Phase 6g: legacy g_nodeBleMac*/g_nodeTxWinSkip mirror writes deleted.
     // SimContext (m_ctx->nodeBleMac*/nodeTxWinSkip) is the live source of
