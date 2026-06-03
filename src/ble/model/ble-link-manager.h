@@ -200,6 +200,17 @@ namespace ns3 {
       // TransmitWindow). Read-only — does not modify any LL state.
       Time GetNextCeAnchor (void) const;
 
+      // AGV (H-2026-06-04): returns the projected per-CE slotTime that this
+      // LM would be assigned at its next StartTransmitWindow firing,
+      // computed from the same fields the slotTime block in
+      // StartTransmitWindow uses. For superframe-/CIG-managed LMs this is
+      // GetTransmitWindowSize(); otherwise GetConnInterval() / max(numLinks,2)
+      // counted across MASTER_ROLE/SLAVE_ROLE LMs on the same BBM (further
+      // capped to GetTransmitWindowSize() when the BBM has a CIG).
+      // Read-only — no m_* mutation, no Simulator::Schedule. Returns Time(0)
+      // when the BBM is unavailable.
+      Time GetExpectedSlotTime (void) const;
+
       /*
        * Returns true if 'thisTime' is inside the transmitWindow
        * that was last calculated.
