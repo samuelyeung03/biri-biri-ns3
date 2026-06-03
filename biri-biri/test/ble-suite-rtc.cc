@@ -108,6 +108,13 @@ static uint32_t g_tcHops     = 3;
 //   firstHop  — schedule next AudioTick at (next source→relay1 CE anchor − Δ_safe).
 static std::string g_audioAlign = "off";
 
+// CUAP (H-2026-06-04) flag: connection-update anchor pipelining.
+//   off — default; walker is short-circuited inside BleNode::InstallCuapAnchors.
+//   on  — at AODV/AOMDV route-commit, install LL_CONNECTION_UPDATE_IND-style
+//         pending updates on each downstream forward LM so each relay's post-
+//         Instant CE lands at hop_index × S relative to the source anchor.
+static std::string g_cuap = "off";
+
 // Tester seed plumbing (per master directive, option (b)): CommonSetup calls
 // RngSeedManager::SetRun(1) unconditionally so --RngRun is overwritten. We
 // expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
@@ -491,7 +498,7 @@ static void PrintRtcResults(const std::string& label)
         double ap99 = PercentileMs(g_audioOwdSamples, 0.99);
         std::cout << "  AUDIO  p50=" << ap50 << "ms p95=" << ap95
                   << "ms p99=" << ap99 << "ms n=" << g_audioOwdSamples.size()
-                  << " align=" << g_audioAlign << "\n";
+                  << " align=" << g_audioAlign << " cuap=" << g_cuap << "\n";
     }
     if (g_enableChat) {
         uint64_t chatTx = g_chatSeq;
@@ -524,7 +531,8 @@ static void PrintRtcResults(const std::string& label)
               << " audio_pdr=" << (g_audioSeq > 0 ? 100.0*g_audioRx/g_audioSeq : 0.0)
               << " audio_owd_ms=" << (g_audioRx > 0 ? g_audioOwdSumUs/g_audioRx/1000.0 : 0.0)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
-              << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0) << "\n";
+              << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
+              << " cuap=" << g_cuap << "\n";
     std::cout << "===================\n";
 }
 
@@ -870,6 +878,8 @@ int main(int argc, char* argv[])
     cmd.AddValue("routing",  "Routing (0-3)",             routingArg);
     cmd.AddValue("hops",     "Hop count for TC2",         g_tcHops);
     cmd.AddValue("audioAlign","AAS audio source pacing: off | firstHop", g_audioAlign);
+    cmd.AddValue("connUpdateAnchorPipeline",
+                 "CUAP route-commit anchor pipelining: off | on", g_cuap);
     cmd.AddValue("seed",     "Tester seed plumbing: applied via RngSeedManager::SetRun after per-TC CommonSetup.", g_seed);
     cmd.Parse(argc, argv);
 
@@ -880,9 +890,17 @@ int main(int argc, char* argv[])
         default: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::AOMDV); break;
     }
 
+    if (g_cuap != "off" && g_cuap != "on") {
+        std::cerr << "Unknown --connUpdateAnchorPipeline='" << g_cuap
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    s_ble.connUpdateAnchorPipeline = (g_cuap == "on");
+
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
-              << " run=" << g_tcRun << " routing=" << routingArg << "\n";
+              << " run=" << g_tcRun << " routing=" << routingArg
+              << " cuap=" << g_cuap << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
