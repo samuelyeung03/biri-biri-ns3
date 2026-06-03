@@ -738,6 +738,28 @@ public:
             m_bleDevices->Get(GetNode()->GetId()));
     }
 
+    // Read-only: returns the absolute simulation time at which the next CE
+    // anchor on the outbound LM toward `toPeerNodeId` is scheduled to fire.
+    // Used by AAS source-side pacing in ble-suite-rtc to phase audio
+    // emission to land just before the source→relay1 CE. Returns Time(0)
+    // when there is no LM toward that peer, or no CE pending. Stateless;
+    // does not modify any LL/BBM/LM bookkeeping.
+    ns3::Time GetNextOutboundCeAnchor(uint32_t toPeerNodeId) const
+    {
+        using namespace ns3;
+        if (!m_bleDevices || toPeerNodeId >= m_sim.nNodes) return Time(0);
+        uint32_t selfId = GetNode()->GetId();
+        if (toPeerNodeId == selfId) return Time(0);
+        auto bbm = DynamicCast<BleNetDevice>(
+                       m_bleDevices->Get(selfId))->GetBBManager();
+        if (!bbm) return Time(0);
+        Mac16Address peerAddr = Mac16Address::ConvertFrom(
+            m_bleDevices->Get(toPeerNodeId)->GetAddress());
+        Ptr<BleLinkManager> lm = bbm->GetLinkManager(peerAddr);
+        if (!lm) return Time(0);
+        return lm->GetNextCeAnchor();
+    }
+
     // ── BLE MAC trace callbacks ──────────────────────────────────────────
     // Phase 6g: legacy g_nodeBleMac*/g_nodeTxWinSkip mirror writes deleted.
     // SimContext (m_ctx->nodeBleMac*/nodeTxWinSkip) is the live source of

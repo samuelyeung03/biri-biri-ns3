@@ -716,15 +716,27 @@ namespace ns3 {
       Time nextTXWindow = Seconds(0);
       if (! m_firstTransmitWindowDone) // first window
       {
-        nextTXWindow = MicroSeconds (1250) + GetTransmitWindowOffset(); 
+        nextTXWindow = MicroSeconds (1250) + GetTransmitWindowOffset();
       }
       else
       {
         nextTXWindow = GetConnInterval ();
       }
-      NS_LOG_INFO (" Next TX Window in " << nextTXWindow.GetSeconds() 
+      NS_LOG_INFO (" Next TX Window in " << nextTXWindow.GetSeconds()
           << " my link = " << this->GetAssociatedLink());
       return nextTXWindow;
+    }
+
+   Time
+    BleLinkManager::GetNextCeAnchor (void) const
+    {
+      // Read-only accessor: surfaces the absolute fire time of the pending
+      // CE event. Used by app-layer source-pacing policies (AAS) to align
+      // emission to the upcoming source-to-relay1 CE anchor.
+      // Returns Time(0) when no event is pending (Simulator::GetDelayLeft
+      // returns zero for non-running events per simulator.h).
+      if (!m_nextWindow.IsPending()) return Time (0);
+      return Simulator::Now () + Simulator::GetDelayLeft (m_nextWindow);
     }
 
    void
@@ -1201,8 +1213,8 @@ namespace ns3 {
            Simulator::ScheduleNow(
                &BleLinkController::PrepareForReception,
                this->GetBBManager()->GetLinkController(),
-               this);
-               
+               Ptr<BleLinkManager>(this));
+
          }
          else if (expectedRole == CONNECTIONLESS_ROLE )
          {
@@ -1222,7 +1234,7 @@ namespace ns3 {
              Simulator::ScheduleNow(
                &BleLinkController::PrepareForReception,
                this->GetBBManager()->GetLinkController(),
-               this);
+               Ptr<BleLinkManager>(this));
              }
              if (m_advSleepCounter == m_advSleepMax)
              {
