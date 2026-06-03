@@ -58,7 +58,10 @@ static SimConfig           s_sim;
 // Phase 3c — replaced by the per-node engine owned by BleNode.)
 
 // ── Stream constants ─────────────────────────────────────────────────────
-static const uint32_t VIDEO_PKT_SZ  = 460;
+// AGV (H-2026-06-04): VIDEO_PKT_SZ and VIDEO_STRIPPED are runtime-mutable
+// because --codecMode=agv switches them from 460/467 (legacy) to 244/251
+// (one LL PDU at 2M PHY DLE). All other stream constants stay constexpr.
+static uint32_t VIDEO_PKT_SZ  = 460;
 static const uint32_t AUDIO_PKT_SZ  = 90;
 static const uint32_t CHAT_PKT_SZ   = 200;
 static const uint32_t PING_PKT_SZ   = 8;
@@ -108,6 +111,21 @@ static uint32_t g_tcHops     = 3;
 //   firstHop  — schedule next AudioTick at (next source→relay1 CE anchor − Δ_safe).
 static std::string g_audioAlign = "off";
 
+// AGV (H-2026-06-04) flag: codec-output policy for video.
+//   legacy — single 460 B SDU per video tick (byte-identical to baseline).
+//   agv    — base 244 B SDU emitted unconditionally + enhancement 244 B SDU
+//            emitted only when the projected source→relay-1 CE has residual
+//            budget after audio + base + already-queued items.
+static std::string g_codecMode = "legacy";
+
+// AGV (H-2026-06-04) source-side counters: number of base / enhancement
+// SDUs emitted at the codec output. In legacy mode, g_videoBaseEmitted
+// tracks each VideoTick (one SDU per tick) and g_videoEnhEmitted stays 0.
+// In agv mode, base is emitted on every tick; enhancement only when the
+// CE-budget predicate admits.
+static uint64_t g_videoBaseEmitted = 0;
+static uint64_t g_videoEnhEmitted  = 0;
+
 // Tester seed plumbing (per master directive, option (b)): CommonSetup calls
 // RngSeedManager::SetRun(1) unconditionally so --RngRun is overwritten. We
 // expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
@@ -126,8 +144,11 @@ static const uint32_t VIDEO_SEQ_BASE = 0x00000000u;
 static const uint32_t AUDIO_SEQ_BASE = 0x10000000u;
 static const uint32_t CHAT_SEQ_BASE  = 0x20000000u;
 static const uint32_t PING_SEQ_BASE  = 0x30000000u;
+// AGV (H-2026-06-04): source-tag prefix for the optional enhancement SDU.
+// Sized into the same family as the other SEQ_BASE values.
+static const uint32_t VIDEO_ENH_SEQ_BASE = 0x40000000u;
 
-static const uint32_t VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+static uint32_t VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
 static const uint32_t AUDIO_STRIPPED = AUDIO_PKT_SZ + 7;
 static const uint32_t CHAT_STRIPPED  = CHAT_PKT_SZ  + 7;
 static const uint32_t PING_STRIPPED  = PING_PKT_SZ  + 7;
@@ -143,6 +164,8 @@ static void ResetRtcCounters()
     g_audioOwdSamples.clear();
     g_videoOwdSamples.clear();
     g_audioNextNominal = ns3::Time(0);
+    g_videoBaseEmitted = 0;
+    g_videoEnhEmitted  = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -187,12 +210,95 @@ static void SendSdu(uint32_t src, uint32_t dst, uint32_t seq,
 }
 
 // ── Traffic tick functions ────────────────────────────────────────────────
+// AGV (H-2026-06-04) predicate constants. RT (round-trip airtime) figures
+// derived from `ble-spec-constraints.md`:
+//   AUDIO_RT  ≈ TX(97 B + 11 B PHY) + T_IFS + T_ack + T_IFS at 2M
+//             ≈ 432 + 150 + 44 + 150 ≈ 776 µs (rounded up to 800).
+//   PDU244_RT = TX(251 B + 11 B PHY) + T_IFS + T_ack + T_IFS at 2M
+//             ≈ 1048 + 150 + 44 + 150 = 1392 µs.
+//   MAX_PDU_RT (worst-case ceiling for any leftover legacy PDU)
+//             = TX(467 B + 11 B PHY) + ifs+ack+ifs = 1912 + 344 = 2256 µs.
+//   SAFETY    = 200 µs head-room covering audio-vs-codec-tick race
+//               (architect risk #2: predicate flapping). Conservative.
+static const uint64_t AGV_AUDIO_RT_US   = 800;
+static const uint64_t AGV_PDU244_RT_US  = 1392;
+static const uint64_t AGV_MAX_PDU_RT_US = 2256;
+static const uint64_t AGV_SAFETY_US     = 200;
+
 static void VideoTick()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime) return;
-    Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
-    SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
+
+    if (g_codecMode == "legacy") {
+        // Byte-identical to pre-AGV baseline: one 460 B SDU per tick.
+        Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
+        SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
+        g_videoBaseEmitted++;
+        Simulator::Schedule(VIDEO_INTERVAL, &VideoTick);
+        return;
+    }
+
+    // AGV branch: emit base SDU unconditionally, then evaluate the
+    // residual-CE-budget predicate to decide whether to also emit the
+    // enhancement SDU on this tick.
+    {
+        Ptr<Packet> base = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
+        SendSdu(s_sim.srcNode, s_sim.dstNode,
+                VIDEO_SEQ_BASE + g_videoSeq++, base, nowUs);
+        g_videoBaseEmitted++;
+    }
+
+    // Resolve firstHop and the source→relay-1 LM.
+    bool admitEnh = false;
+    auto* srcNode = BleNode::GetInstance(s_sim.srcNode);
+    if (srcNode) {
+        const auto& cb = srcNode->GetRoutingManager().GetCallbacks();
+        uint32_t firstHop = UINT32_MAX;
+        if (cb.getNextHop) firstHop = cb.getNextHop(s_sim.srcNode, s_sim.dstNode);
+        if (firstHop != UINT32_MAX && firstHop != s_sim.srcNode) {
+            // Project residual budget on the next CE for the source→relay-1 LM:
+            //   budget = slotTime
+            //          − queueDepth × MAX_PDU_RT  (worst-case for queued PDUs)
+            //          − AUDIO_RT                 (reserved for the priority audio)
+            //          − base PDU RT              (the base just enqueued)
+            //          − enh PDU RT               (the candidate enhancement)
+            //          − SAFETY
+            // Admit enhancement iff budget ≥ 0.
+            Time slot = srcNode->GetExpectedSlotTimeFor(firstHop);
+            if (slot > Time(0)) {
+                // Look up the source→firstHop LM to peek queue depth.
+                uint32_t qDepth = 0;
+                Ptr<BleNetDevice> selfDev = DynamicCast<BleNetDevice>(
+                    s_bleDevices.Get(s_sim.srcNode));
+                if (selfDev) {
+                    auto bbm = selfDev->GetBBManager();
+                    if (bbm) {
+                        Mac16Address peerAddr = Mac16Address::ConvertFrom(
+                            s_bleDevices.Get(firstHop)->GetAddress());
+                        Ptr<BleLinkManager> lm = bbm->GetLinkManager(peerAddr);
+                        if (lm && lm->GetQueue()) {
+                            qDepth = lm->GetQueue()->GetCurrentSize().GetValue();
+                        }
+                    }
+                }
+                int64_t slotUs = slot.GetMicroSeconds();
+                int64_t cost   = static_cast<int64_t>(qDepth) * AGV_MAX_PDU_RT_US
+                               + AGV_AUDIO_RT_US
+                               + 2 * AGV_PDU244_RT_US
+                               + AGV_SAFETY_US;
+                if (slotUs >= cost) admitEnh = true;
+            }
+        }
+    }
+
+    if (admitEnh) {
+        Ptr<Packet> enh = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
+        SendSdu(s_sim.srcNode, s_sim.dstNode,
+                VIDEO_ENH_SEQ_BASE + g_videoSeq++, enh, nowUs);
+        g_videoEnhEmitted++;
+    }
+
     Simulator::Schedule(VIDEO_INTERVAL, &VideoTick);
 }
 
@@ -524,7 +630,13 @@ static void PrintRtcResults(const std::string& label)
               << " audio_pdr=" << (g_audioSeq > 0 ? 100.0*g_audioRx/g_audioSeq : 0.0)
               << " audio_owd_ms=" << (g_audioRx > 0 ? g_audioOwdSumUs/g_audioRx/1000.0 : 0.0)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
-              << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0) << "\n";
+              << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
+              << " codec_mode=" << g_codecMode
+              << " video_base_emitted=" << g_videoBaseEmitted
+              << " video_enh_emitted=" << g_videoEnhEmitted
+              << " video_delivered_bitrate_kbps="
+              << (g_videoRx * VIDEO_PKT_SZ * 8.0 / 1000.0 / dataDurS)
+              << "\n";
     std::cout << "===================\n";
 }
 
@@ -870,8 +982,24 @@ int main(int argc, char* argv[])
     cmd.AddValue("routing",  "Routing (0-3)",             routingArg);
     cmd.AddValue("hops",     "Hop count for TC2",         g_tcHops);
     cmd.AddValue("audioAlign","AAS audio source pacing: off | firstHop", g_audioAlign);
+    cmd.AddValue("codecMode", "AGV codec output policy: legacy | agv", g_codecMode);
     cmd.AddValue("seed",     "Tester seed plumbing: applied via RngSeedManager::SetRun after per-TC CommonSetup.", g_seed);
     cmd.Parse(argc, argv);
+
+    // AGV (H-2026-06-04): apply codec-mode SDU sizing before any per-TC setup.
+    // legacy keeps 460 B / 467 B-stripped (byte-identical to baseline).
+    // agv switches to 244 B / 251 B-stripped (one LL PDU at 2M PHY DLE).
+    if (g_codecMode == "legacy") {
+        VIDEO_PKT_SZ   = 460;
+        VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+    } else if (g_codecMode == "agv") {
+        VIDEO_PKT_SZ   = 244;
+        VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+    } else {
+        std::cerr << "Unknown codecMode '" << g_codecMode
+                  << "' (valid: legacy | agv)\n";
+        return 1;
+    }
 
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
