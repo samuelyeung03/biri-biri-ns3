@@ -2,6 +2,66 @@
 
 Living plan. Updated every turn. Phase 1 (this turn) ⇒ Phase 2 gated by spec-methodology Pass 0.
 
+## iter-1 (2026-06-03) — Pass-B-driven design revision
+
+### Why iter-1
+Pass B (`spec-methodology-reviewer/reports/20260603T100703Z-AGV-passB-iter0.md`) FAILED on a predicate-units / scope mismatch. iter-0's accessor `GetExpectedSlotTime` returned the full per-CE slotTime (`ConnInterval / clamp(numLinks,2)`) — phase-INDEPENDENT, an upper bound on residual. At TC26 H=5 single-flow that yields 7500 µs vs reserve 3784 µs, so the predicate admitted unconditionally (paired n=20: enh=318.75/320). The architect at brief lines 115-116 specified the phase-DEPENDENT residual `m_endOfCurrentWindow − Now() − sum(RT for queued PDUs)`. iter-1 implements the architect's literal API.
+
+### iter-1 design summary
+- **New accessor name**: `BleLinkManager::GetExpectedCeResidualBudget()` (rename of iter-0's `GetExpectedSlotTime`).
+- **Body** (~35 lines): if `m_endOfCurrentWindow.IsPending()` then `residual = max(0, GetDelayLeft - sum_RT)`; else `Time(0)`. Iterate `m_queue->GetContainer()` (read-only), add `m_currentPacket` if non-null. Per-item RT: `(packet->GetSize() + 11) * 8 / bitrate + 150 + ack + 150` per `ble-spec-constraints.md:60-62`; bitrate from `GetPhy()->GetPhyMode()`.
+- **`m_endOfCurrentWindow` field**: confirmed at `ble-link-manager.h:314`. Architect's name verbatim — no rename.
+- **Queue iteration API**: `Queue<Item>::GetContainer() const` at `network/utils/queue.h:493` returns `const std::list<Ptr<Item>>&`.
+- **BleNode helper rename**: `GetExpectedSlotTimeFor` → `GetExpectedCeResidualBudgetFor`. Same Mac16 resolve chain.
+- **VideoTick predicate**: drop `qDepth*MAX_PDU_RT` term (LM now handles per-item exactly); reserve = `AUDIO_RT + 2*PDU244_RT + SAFETY = 3784 µs`. Retire unused `AGV_MAX_PDU_RT_US`.
+- **Knob plumbing**: UNCHANGED. `--codecMode={legacy,agv}`. No new struct field.
+- **Default-off byte-identity**: UNCHANGED — legacy short-circuits before any new accessor call.
+
+### iter-1 hunk inventory (4 new commits on top of `9ad0653d1`)
+- iter-1 H1': `src/ble/model/ble-link-manager.h` decl rename + doc.
+- iter-1 H2': `src/ble/model/ble-link-manager.cc` body replace.
+- iter-1 H3': `biri-biri/src/mesh/BleNode.h` helper rename.
+- iter-1 H4': `biri-biri/test/ble-suite-rtc.cc` predicate rework.
+
+iter-0 commits (2f9f1ca92/4416d3a39/0dfed1f86/9ad0653d1) remain on branch as historical record (no history rewrite).
+
+### iter-1 smoke matrix (Phase 2 will run)
+| Hunk | Pass criterion |
+|---|---|
+| H1' | clang-18 build clean across all 17 targets. |
+| H2' | TC10+TC26 `--codecMode=legacy` byte-identical to parent (accessor uncalled). |
+| H3' | Same legacy byte-id (helper uncalled). |
+| H4' | Legacy: byte-identical. AGV at TC26 H=5 seed=1: `video_enh_emitted` strictly < 320 (iter-0 was 320 — the inert signature; this is the hard binding signal). AGV at TC10 H=3 seed=1: builds + non-zero rx + clean RTC_RESULT. `--codecMode=foo`: rejected. |
+
+### iter-1 risks (Pass 0 to adjudicate)
+1. **TC10 behaviour shift.** Architect prose lines 254-258 said TC10 should "behave identically to legacy". iter-0's full-slot accessor matched that prose at TC10 (270/270 enh) but failed Pass B at TC26. iter-1's phase-dep residual will admit far fewer enh at TC10 too (most codec ticks land between CEs, returning 0). The two architect properties cannot be simultaneously satisfied under one residual formula. Pass B told us to use the literal API; iter-1 does.
+2. **`m_currentPacket` RT inclusion.** Slightly over-reserves while mid-TX. Conservative; consistent with "drop under pressure".
+3. **HandleTXDone cancel/reschedule transient.** Synchronous at LM:1108-1134; no simulator yield. Non-issue.
+
+### iter-1 current state
+- Phase 1 design plan: WRITTEN (this section + report `coder/reports/20260603T104224Z-AGV-iter1-phase1.md`).
+- Pass 0 review: PENDING (master to dispatch).
+- Phase 2: NOT STARTED.
+
+### iter-1 sequence of changes
+- [x] Read Pass B FAIL, iter-0 phase 2 report, architect lines 115-116.
+- [x] Survey LM source: confirmed `m_endOfCurrentWindow:314`, `m_queue:341`, `m_currentPacket:344`, `Queue::GetContainer():493`, `BlePhy::PhyMode/GetPhyMode`.
+- [x] Write iter-1 design plan (this section).
+- [x] Write iter-1 turn report.
+- [ ] **GATE — Pass 0 review by spec-methodology-reviewer.**
+- [ ] H1' decl rename + doc (iter-1).
+- [ ] H2' body replace (iter-1).
+- [ ] H3' helper rename (iter-1).
+- [ ] H4' predicate rework (iter-1).
+- [ ] Phase 2 final report → code-reviewer + spec Pass A.
+
+### iter-1 open questions for the master
+- (none required for Pass 0; risk #1 above is the load-bearing item.)
+
+---
+
+## iter-0 history (preserved for postmortem traceability — DO NOT DELETE)
+
 ## Worktree
 - `/home/samuelyeung03/ns3/biri-biri-ns3-agv` (branch `H-2026-06-04-AGV`).
 - Parent commit `b521db0c2` + setup `31e832805` (validated AAS implementation imported byte-identical).
@@ -295,10 +355,49 @@ be fixed before declaring Phase 2 done.
 
 ## Current state
 
-- Phase 1 design plan: WRITTEN (this file + the iter-0 turn report).
-- Phase 1 commit: pending; will be made after the report is on disk
-  ("phase 1: design plan for H-2026-06-04-AGV").
-- Phase 2 (implementation): GATED on spec-methodology Pass 0.
+- Phase 1 design plan: WRITTEN, COMMITTED (`b0c30cd53`).
+- Pass 0 spec-methodology review: PASSED
+  (`research/spec-methodology-reviewer/reports/20260603T082259Z-AGV-pass0.md`).
+- Phase 2 implementation: COMPLETE, all four hunks committed.
+  - H1 commit `2f9f1ca92` — declare `GetExpectedSlotTime` in
+    `src/ble/model/ble-link-manager.h`.
+  - H2 commit `4416d3a39` — define `GetExpectedSlotTime` in
+    `src/ble/model/ble-link-manager.cc`. Mirrors `StartTransmitWindow`'s
+    slotTime computation, read-only. Const dropped from H1 declaration
+    because the underlying GetBBManager / GetConnInterval /
+    GetTransmitWindowSize accessors aren't const.
+  - H3 commit `0dfed1f86` — `BleNode::GetExpectedSlotTimeFor(peer)`
+    inline helper sibling to AAS's GetNextOutboundCeAnchor.
+  - H4 commit `9ad0653d1` — `--codecMode={legacy,agv}` knob; lift
+    VIDEO_PKT_SZ/VIDEO_STRIPPED to mutable; rewrite VideoTick with
+    legacy + agv branches; AGV predicate constants
+    (AUDIO_RT=800µs, PDU244_RT=1392µs, MAX_PDU_RT=2256µs, SAFETY=200µs);
+    base / enhancement counters; RTC_RESULT extension.
+- Build: CLEAN (clang-18 optimized, all targets).
+- Smoke matrix (--seed=1):
+  | TC | mode   | audioAlign | video p99 | audio p99 | base | enh  | bitrate |
+  |----|--------|-----------|-----------|-----------|------|------|---------|
+  | 10 | legacy | firstHop  | 22.0 ms   | 12.0 ms   | 270  | 0    | 36.8    |
+  | 10 | legacy | (default) | 22.0 ms   | 12.0 ms   | 270  | 0    | 36.8    |
+  | 26 | legacy | firstHop  | 69.5 ms   | 60.8 ms   | 320  | 0    | 36.8    |
+  | 26 | legacy | (default) | 69.5 ms   | 60.8 ms   | 320  | 0    | 36.8    |
+  | 26 | agv    | firstHop  | 73.1 ms   | 60.8 ms   | 320  | 320  | 39.0    |
+  | --codecMode=foo                                                            | rejected |
+- Legacy arms (with and without `--audioAlign`) byte-identical to the
+  parent commit `31e832805` (verified by checking out `31e832805`
+  and re-running TC10 + TC26 there — produced exactly the same
+  numbers).
+- AGV smoke runs cleanly, non-zero rx, RTC_RESULT format intact;
+  enhancement is admitted on every frame at TC26 H=5 / CI=12 single-flow
+  (consistent with architect risk #3: at non-binding CE budget AGV
+  reduces to legacy + an extra 244 B SDU). Magnitude / tester
+  adjudication is out of coder scope.
+
+Note: `.research-state.md` says "TC26 video_p99 ≈ 42.3 ms"; the
+parent-commit re-verification confirms 42.3 ms is the *mean OWD*
+(`OWD=42.3ms`), not p99. The actual p99 at parent is 74.5 ms (off)
+or 69.5 ms (firstHop). Coder did not modify `.research-state.md`
+(debugger-only); flagging here for the master.
 
 ## Sequence of changes
 
@@ -315,25 +414,27 @@ be fixed before declaring Phase 2 done.
       `PrintRtcResults` / cmd parser.
 - [x] Write Phase 1 design plan (this file).
 - [x] Write Phase 1 turn report
-      (`/home/samuelyeung03/ns3/.claude/research/coder/reports/<UTC>-AGV-iter0-phase1.md`).
+      (`/home/samuelyeung03/ns3/.claude/research/coder/reports/20260603T075408Z-AGV-iter0-phase1.md`).
 - [x] Update `coder/memory.md` with Phase 1 lessons.
-- [x] Phase 1 commit on `H-2026-06-04-AGV` branch.
-- [ ] **GATE — Pass 0 review by spec-methodology-reviewer.**
-- [ ] H1 — declare `BleLinkManager::GetExpectedSlotTime` (header).
-- [ ] H1 commit + smoke-build.
-- [ ] H2 — define `BleLinkManager::GetExpectedSlotTime` (cc).
-- [ ] H2 commit + TC10/TC26 legacy byte-identity smoke.
-- [ ] H3 — `BleNode::GetExpectedSlotTimeFor` helper.
-- [ ] H3 commit + TC10/TC26 legacy byte-identity smoke.
-- [ ] H4 — codecMode plumbing + AGV VideoTick branch + telemetry
-      (suite).
-- [ ] H4 commit + TC10/TC26 legacy byte-identity smoke +
-      `--codecMode=agv` smoke + AAS+AGV compose smoke.
-- [ ] Phase 2 final report (verdict PASS); send to code-reviewer
+- [x] Phase 1 commit on `H-2026-06-04-AGV` branch (`b0c30cd53`).
+- [x] **GATE — Pass 0 review by spec-methodology-reviewer.** PASSED.
+- [x] H1 — declare `BleLinkManager::GetExpectedSlotTime` (header).
+      Commit `2f9f1ca92`. Build clean.
+- [x] H2 — define `BleLinkManager::GetExpectedSlotTime` (cc).
+      Commit `4416d3a39`. TC10/TC26 legacy byte-identity verified.
+- [x] H3 — `BleNode::GetExpectedSlotTimeFor` helper.
+      Commit `0dfed1f86`. TC10/TC26 legacy byte-identity verified.
+- [x] H4 — codecMode plumbing + AGV VideoTick branch + telemetry
+      (suite). Commit `9ad0653d1`. TC10/TC26 legacy byte-identity
+      verified (codec_mode=legacy default reproduces parent baseline);
+      AGV smoke run produces clean RTC_RESULT with codec_mode=agv,
+      video_base_emitted=320, video_enh_emitted=320 at TC26.
+- [x] Phase 2 final report (verdict PASS); send to code-reviewer
       and spec-methodology-reviewer Pass A in parallel.
 
 ## Open questions for the master
 
-- (none required for Pass 0; the LM-API choice in risk #1 is the
-  most likely Pass 0 redirect, but it doesn't need master input —
-  reviewer adjudicates.)
+- (none required for Pass A; `.research-state.md`'s "42.3 ms" looks
+  like a mean-OWD rendering of the AAS-baseline number, not p99.
+  Pass A reviewers can audit; the coder did not edit
+  `.research-state.md` since it's debugger-territory.)
