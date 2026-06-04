@@ -210,6 +210,23 @@ namespace ns3 {
        * Put packet in the queue / buffer, so it can be transmitted
        */
       Ptr<DropTailQueue<QueueItem>> GetQueue (void);
+      // ARID (H-2026-06-04-ARID): priority queue accessor — used by
+      // BleBBManager::HandlePacket to route audio/control PDUs (tagged
+      // BleTxClassTag::PRIORITY) into the priority class. Drained ahead
+      // of m_queue inside each CE up to RELAY_AUDIO_CAP_PER_CE (=1)
+      // when m_relayAudioPriorityEnabled is true. When the static class
+      // default s_defaultRelayAudioPriorityEnabled is false (legacy)
+      // the upstream test harness never tags priority and this queue
+      // stays empty for the entire run.
+      Ptr<DropTailQueue<QueueItem>> GetPriorityQueue (void);
+
+      // ARID: static-class default → per-LM ctor read pattern.
+      // Suite calls SetDefaultRelayAudioPriorityEnabled(...) once before
+      // Simulator::Run() so dynamically-spawned LMs inherit the value
+      // at construction time. Default false (byte-identical to legacy
+      // single-FIFO behavior).
+      static void SetDefaultRelayAudioPriorityEnabled (bool v);
+      static bool GetDefaultRelayAudioPriorityEnabled (void);
       // Returns true if the LM queue has pending data to send.
       bool HasPendingData () const;
 
@@ -326,6 +343,21 @@ namespace ns3 {
 
       // Packet buffer
       Ptr<DropTailQueue<QueueItem>> m_queue;
+
+      // ARID (H-2026-06-04-ARID): parallel priority-class queue. Audio
+      // (tagged BleTxClassTag::PRIORITY) is enqueued here by
+      // BleBBManager::HandlePacket. Drained ahead of m_queue inside
+      // each CE up to RELAY_AUDIO_CAP_PER_CE (=1, hardwired) when
+      // m_relayAudioPriorityEnabled is true. When relayAudioPriority is
+      // disabled (default) the upstream test harness never tags any
+      // packet PRIORITY so this queue stays empty for the entire run.
+      Ptr<DropTailQueue<QueueItem>> m_priorityQueue;
+      // Per-CE counter of priority PDUs already dispatched. Reset on
+      // every StartTransmitWindow.
+      uint32_t m_cePriorityCount = 0;
+      // Per-LM enable flag, seeded from the static-class default
+      // s_defaultRelayAudioPriorityEnabled at construction time.
+      bool m_relayAudioPriorityEnabled;
 
       Ptr<BleBBManager> m_bbManager;
       Ptr<Packet> m_currentPacket;

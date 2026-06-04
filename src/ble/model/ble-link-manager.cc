@@ -38,6 +38,29 @@ namespace ns3 {
 
   NS_OBJECT_ENSURE_REGISTERED (BleLinkManager);
 
+  // ARID (H-2026-06-04-ARID): file-static default for the relay-side
+  // priority drain. Suite calls SetDefaultRelayAudioPriorityEnabled
+  // once before Simulator::Run(); each LM ctor reads it.
+  // Default false → legacy single-FIFO byte-identical.
+  static bool s_defaultRelayAudioPriorityEnabled = false;
+
+  // ARID: per-CE cap on priority PDUs dispatched ahead of bulk.
+  // Architect N specifies cap=1 default (sweepable in a follow-up
+  // round if the analyst wants 1 vs 2 comparison).
+  static constexpr uint32_t RELAY_AUDIO_CAP_PER_CE = 1;
+
+  void
+  BleLinkManager::SetDefaultRelayAudioPriorityEnabled (bool v)
+  {
+    s_defaultRelayAudioPriorityEnabled = v;
+  }
+
+  bool
+  BleLinkManager::GetDefaultRelayAudioPriorityEnabled (void)
+  {
+    return s_defaultRelayAudioPriorityEnabled;
+  }
+
   TypeId
     BleLinkManager::GetTypeId (void)
     {
@@ -89,12 +112,22 @@ namespace ns3 {
     Ptr<DropTailQueue<QueueItem>> buffer = CreateObject<DropTailQueue<QueueItem>> ();
     buffer->SetMaxSize ( QueueSize(QUEUE_SIZE_PACKETS));
     this->m_queue = buffer;
+
+    // ARID: allocate the parallel priority queue with the same depth
+    // limit as m_queue. Seeded from the static-class default so suite
+    // overrides taken before Simulator::Run() propagate to all
+    // dynamically-spawned LMs.
+    Ptr<DropTailQueue<QueueItem>> pbuffer = CreateObject<DropTailQueue<QueueItem>> ();
+    pbuffer->SetMaxSize (QueueSize (QUEUE_SIZE_PACKETS));
+    this->m_priorityQueue = pbuffer;
+    this->m_relayAudioPriorityEnabled = s_defaultRelayAudioPriorityEnabled;
   }
 
   void
     BleLinkManager::DoDispose () {
       NS_LOG_FUNCTION (this);
       m_queue = nullptr;
+      m_priorityQueue = nullptr;
     }
 
   BleLinkManager::~BleLinkManager ()
@@ -619,10 +652,23 @@ namespace ns3 {
       return m_queue;
     }
 
+  Ptr<DropTailQueue<QueueItem>>
+    BleLinkManager::GetPriorityQueue (void)
+    {
+      NS_LOG_FUNCTION (this);
+      NS_ASSERT (m_priorityQueue != nullptr);
+      return m_priorityQueue;
+    }
+
   bool
     BleLinkManager::HasPendingData () const
     {
-      return (m_queue && !m_queue->IsEmpty()) || (m_currentPacket != nullptr);
+      // ARID: pending-data check is the union over both queues, so
+      // higher layers (e.g., HCI flow control) see priority-only PDUs
+      // as pending data.
+      return (m_queue && !m_queue->IsEmpty())
+          || (m_priorityQueue && !m_priorityQueue->IsEmpty())
+          || (m_currentPacket != nullptr);
     }
 
   Ptr<BleBBManager>
@@ -952,10 +998,33 @@ namespace ns3 {
              if (readyForNewData)
                this->SetCurrentPacket(nullptr);
              NS_ASSERT(m_queue != nullptr);
-             if (! (m_queue->IsEmpty()))
+             // ARID (H-2026-06-04-ARID): priority-first dispatch.
+             // When the per-LM enable is set AND the priority queue is
+             // non-empty AND the per-CE cap (RELAY_AUDIO_CAP_PER_CE = 1)
+             // hasn't been hit, dequeue from the priority queue.
+             // Otherwise, dequeue from the bulk (m_queue) path.
+             // MD bit is the union over both queues so the BLE LL
+             // "more data" semantics remain correct (Vol 6 Pt B
+             // §2.4.2.2): MD = true iff *any* queue is non-empty.
+             const bool priorityAvailable =
+                 m_relayAudioPriorityEnabled
+                 && (m_priorityQueue != nullptr)
+                 && (!m_priorityQueue->IsEmpty ())
+                 && (m_cePriorityCount < RELAY_AUDIO_CAP_PER_CE);
+             const bool bulkAvailable = !m_queue->IsEmpty ();
+             if (priorityAvailable || bulkAvailable)
              {
                BleMacHeader bmh1;
-               Ptr<QueueItem> item = m_queue->Dequeue ();
+               Ptr<QueueItem> item;
+               if (priorityAvailable)
+               {
+                 item = m_priorityQueue->Dequeue ();
+                 m_cePriorityCount++;
+               }
+               else
+               {
+                 item = m_queue->Dequeue ();
+               }
                NS_ASSERT (item);
                NS_LOG_DEBUG ("New packet set as current packet. "
                    "This new packet is not a dummy / Keep Alive Packet. "
@@ -970,13 +1039,15 @@ namespace ns3 {
                  // If advertising, dest address needs to be broadcast address
                  NS_ASSERT (bmh1.GetDestAddr() == Mac16Address("ff:ff"));
                }
-               
+
                bmh1.SetLLID(0b10);
                bmh1.SetNESN(m_nextExpectedSequenceNumber);
                bmh1.SetSN(m_sequenceNumber);
-               // More data to send
-               bmh1.SetMD(! m_queue->IsEmpty ());
-               this->SetMyLastMD(! m_queue->IsEmpty ());
+               // More data to send — union over both queues (ARID).
+               const bool moreData = !m_queue->IsEmpty ()
+                   || (m_priorityQueue && !m_priorityQueue->IsEmpty ());
+               bmh1.SetMD (moreData);
+               this->SetMyLastMD (moreData);
                //bmh1.SetLength(item->GetPacket ()->GetSize());
                bmh1.SetLength(1);
                packet->AddHeader(bmh1);
@@ -988,10 +1059,10 @@ namespace ns3 {
              else
              {
                // Queue was empty, send dummy packet on broadcast
-               if (( ! ( this->GetState() == ADVERTISER) ) || 
-                   NeedToSendAtLeastOne() || 
-                   GetPeerHasMoreData()) 
-               // Peer has more data, 
+               if (( ! ( this->GetState() == ADVERTISER) ) ||
+                   NeedToSendAtLeastOne() ||
+                   GetPeerHasMoreData())
+               // Peer has more data,
                //   so I should answer to him as long as he has data
                // OR:
                // I need to send at least one packet in a TX window
@@ -1006,7 +1077,10 @@ namespace ns3 {
                  bmh2.SetLength(0);
                  bmh2.SetLLID(0b01);
                  bmh2.SetMD(0);
-                 this->SetMyLastMD(! m_queue->IsEmpty ());
+                 // ARID: union over both queues for MD bookkeeping.
+                 const bool moreData = !m_queue->IsEmpty ()
+                     || (m_priorityQueue && !m_priorityQueue->IsEmpty ());
+                 this->SetMyLastMD (moreData);
                  bmh2.SetNESN(m_nextExpectedSequenceNumber);
                  bmh2.SetSN(m_sequenceNumber);
                  bmh2.SetSrcAddr(
@@ -1158,6 +1232,9 @@ namespace ns3 {
 
          SetLastTransmitWindowTime(Simulator::Now());
          m_connEventCounter++;   // advance counter every CE, enabling Instant tracking
+         // ARID (H-2026-06-04-ARID): reset per-CE priority dispatch
+         // counter at the start of every CE. Cap (=1) applies per-CE.
+         m_cePriorityCount = 0;
          // Slot timeout = CI / numLinks on this node (fair share).
          // For superframe-managed or CIG-managed LMs, use txWindow as the CE bound.
          Time slotTime;
