@@ -212,10 +212,68 @@ static void SendSdu(uint32_t src, uint32_t dst, uint32_t seq,
 static void VideoTick()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime) return;
+    // AVS (H-2026-06-05): mirror AAS for the video stream. Lazy-init the
+    // nominal grid on the first call. Subsequent ticks always advance by
+    // exactly VIDEO_INTERVAL so the average rate is preserved regardless of
+    // how individual fire times are shifted within their codec window.
+    if (g_videoNextNominal == Time(0)) g_videoNextNominal = Simulator::Now();
+
     Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
-    Simulator::Schedule(VIDEO_INTERVAL, &VideoTick);
+
+    g_videoNextNominal += VIDEO_INTERVAL;
+    Time nextFire = g_videoNextNominal;
+
+    if (g_videoAlign == "firstHop") {
+        // Per-packet anchor-alignment trace (instrumentation only — does not
+        // alter AVS behavior). Captures the raw GetNextCeAnchor() value and
+        // whether this tick shifted to anchor-derived fire vs. nominal grid.
+        Time anchorRaw = Time(0);
+        bool tookAnchorPath = false;
+        auto* srcNode = BleNode::GetInstance(s_sim.srcNode);
+        if (srcNode) {
+            const auto& cb = srcNode->GetRoutingManager().GetCallbacks();
+            uint32_t firstHop = UINT32_MAX;
+            if (cb.getNextHop) firstHop = cb.getNextHop(s_sim.srcNode, s_sim.dstNode);
+            if (firstHop != UINT32_MAX && firstHop != s_sim.srcNode) {
+                Time anchor = srcNode->GetNextOutboundCeAnchor(firstHop);
+                anchorRaw = anchor;
+                // Walk forward by CI to find the latest anchor in (Now, nominal].
+                // Land Δ_safe before that anchor. If no anchor falls in the
+                // codec window, fall back to the nominal grid (no shift).
+                if (anchor > Simulator::Now()) {
+                    Time ci   = MicroSeconds(s_ble.connIntervalUnits * 1250u);
+                    Time best = Time(0);
+                    Time a    = anchor;
+                    int guard = 0;
+                    while (a <= g_videoNextNominal && guard++ < 64) {
+                        best = a;
+                        if (ci <= MicroSeconds(0)) break;
+                        a = a + ci;
+                    }
+                    if (best > Simulator::Now()) {
+                        Time target = best - VIDEO_ALIGN_SAFE;
+                        if (target > Simulator::Now() && target <= g_videoNextNominal) {
+                            nextFire = target;
+                            tookAnchorPath = true;
+                        }
+                    }
+                }
+            }
+        }
+        std::cout << "AVS_TRACE seq=" << (g_videoSeq - 1)
+                  << " now_us=" << Simulator::Now().GetMicroSeconds()
+                  << " anchor_us=" << anchorRaw.GetMicroSeconds()
+                  << " path=" << (tookAnchorPath ? "anchor" : "fallback")
+                  << " nominal_us=" << g_videoNextNominal.GetMicroSeconds()
+                  << " chosen_us=" << nextFire.GetMicroSeconds()
+                  << "\n";
+    }
+
+    Time delay = nextFire - Simulator::Now();
+    if (delay <= MicroSeconds(0)) delay = VIDEO_INTERVAL;  // safety
+    Simulator::Schedule(delay, &VideoTick);
 }
 
 static void AudioTick()
