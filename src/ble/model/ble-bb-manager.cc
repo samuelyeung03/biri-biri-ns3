@@ -26,6 +26,7 @@
 #include <ns3/ble-link-controller.h>
 #include <ns3/ble-link.h>
 #include <ns3/ble-mac-header.h>
+#include <ns3/ble-tx-class-tag.h>
 #include <ns3/simulator.h>
 #include <ns3/drop-tail-queue.h>
 #include <ns3/queue-item.h>
@@ -840,6 +841,18 @@ BleDiagEnabled ()
              }
 
            uint32_t pduPayload = packet->GetSize ();
+           // ARID (H-2026-06-04-ARID): peek the host-attached
+           // BleTxClassTag on the parent SDU. PRIORITY-class packets
+           // (audio/control) are routed to the LM's priority queue;
+           // BULK-class (default) goes to m_queue. Tag is preserved
+           // across L2CAP fragmentation by re-stamping each fragPkt
+           // below. When the upstream test harness never tags any
+           // packet (relayAudioPriority=off default), every item is
+           // BULK and the routing collapses to the legacy m_queue path.
+           BleTxClassTag txClassTag;
+           const bool isPriority =
+               packet->PeekPacketTag (txClassTag)
+               && txClassTag.GetClass () == BleTxClassTag::PRIORITY;
            if (pduPayload > MAX_PDU_PAYLOAD)
              {
                // L2CAP fragmentation: split into spec-compliant PDUs
@@ -867,12 +880,26 @@ BleDiagEnabled ()
                    fmh.SetProtocol (macHdr.GetProtocol () | BLE_FRAG_PROTO_BIT);
                    fragPkt->AddHeader (fmh);
 
+                   // ARID: re-stamp the priority class on each fragment
+                   // because Packet::CreateFragment does NOT preserve
+                   // PacketTags by default. Audio at 80 B never enters
+                   // this branch, but defensively keep parity in case a
+                   // future PRIORITY-tagged SDU exceeds MAX_PDU_PAYLOAD.
+                   if (isPriority)
+                     {
+                       fragPkt->AddPacketTag (
+                           BleTxClassTag (BleTxClassTag::PRIORITY));
+                     }
+
                    Ptr<QueueItem> fragItem = Create<QueueItem> (fragPkt);
-                   bool ok = activeLinkManager->GetQueue ()->Enqueue (fragItem);
+                   Ptr<DropTailQueue<QueueItem>> targetQ =
+                       isPriority ? activeLinkManager->GetPriorityQueue ()
+                                  : activeLinkManager->GetQueue ();
+                   bool ok = targetQ->Enqueue (fragItem);
                    if (!ok)
                      {
-                       activeLinkManager->GetQueue ()->Dequeue ();
-                       activeLinkManager->GetQueue ()->Enqueue (fragItem);
+                       targetQ->Dequeue ();
+                       targetQ->Enqueue (fragItem);
                      }
                  }
                NS_LOG_DEBUG ("BB_FRAG t=" << Simulator::Now ().GetSeconds ()
@@ -882,11 +909,14 @@ BleDiagEnabled ()
              }
            else
              {
-               bool enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
+               Ptr<DropTailQueue<QueueItem>> targetQ =
+                   isPriority ? activeLinkManager->GetPriorityQueue ()
+                              : activeLinkManager->GetQueue ();
+               bool enqOk = targetQ->Enqueue (item);
                if (!enqOk)
                  {
-                   activeLinkManager->GetQueue ()->Dequeue ();
-                   enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
+                   targetQ->Dequeue ();
+                   enqOk = targetQ->Enqueue (item);
                  }
              }
            NS_LOG_DEBUG ("BB_TO_LM t=" << Simulator::Now ().GetSeconds ()
