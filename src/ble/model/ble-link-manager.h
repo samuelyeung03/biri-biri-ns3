@@ -192,6 +192,14 @@ namespace ns3 {
       // calculation of the next transmit window.
       Time GetNextTransmitWindowTime (void);
 
+      // Returns the absolute simulation time at which the next CE anchor
+      // (StartTransmitWindow) is scheduled to fire on this LM, computed
+      // from the pending m_nextWindow EventId via Simulator::GetDelayLeft.
+      // Returns Time(0) when no CE is currently scheduled (e.g., link torn
+      // down, or after a TriggerWindowNow before the next PrepareNext-
+      // TransmitWindow). Read-only — does not modify any LL state.
+      Time GetNextCeAnchor (void) const;
+
       /*
        * Returns true if 'thisTime' is inside the transmitWindow
        * that was last calculated.
