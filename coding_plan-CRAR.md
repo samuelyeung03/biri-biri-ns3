@@ -484,32 +484,63 @@ adjudicates whether `random/on` < `random/off` matches a prediction.
 ## §13. Sequence of changes (Phase 2 — gated by Pass 0 PASS)
 
 - [x] Phase 1: design plan written (this file). NO source edits.
-- [ ] Pass 0 verdict received.
-- [ ] C1-C6: cherry-pick the 6 CUAP commits in chronological order;
-      build clean after each; resolve any conflicts under the policy
-      stated in § 1.
-- [ ] H1: add `g_linkSlotPicker` static + CLI flag + validation.
-      Commit. Build clean.
-- [ ] H2: extend `SetupLinearChain` lambda. Commit. Build clean. Smoke:
-      `--linkSlotPicker=bipartite` byte-identical to default-baseline.
-- [ ] H3: extend banner + `RTC_RESULT`. Commit. Build clean.
-- [ ] H4 (transient): add `[CRAR] slot=...` debug print under random arm.
-      Smoke `--linkSlotPicker=random --seed=1..7` to verify non-bipartite
-      slot tuples emerge.
-- [ ] Final: remove H4 transient print. Commit `phase 2: smoke verified`.
-      Final smoke matrix in §11 captured for the Phase-2 report.
-- [ ] PASS verdict to master → reviewers in parallel.
+- [x] Pass 0 verdict received (PASS).
+- [x] C1-C6: cherry-picked the 6 CUAP commits in chronological order;
+      build clean after each; no conflicts encountered (commits
+      `42d49dba5 35b8e63e1 6fa870716 7f3946d4d a7a7667a0 e61507efe`).
+- [x] H1: added `g_linkSlotPicker` static + CLI flag + validation.
+      Commit `5f3fa38c9`. Build clean.
+- [x] H2: extended `SetupLinearChain` lambda. Commit `761bd925e`.
+      Build clean. Smoke: `--linkSlotPicker=bipartite` byte-identical
+      to default-baseline (TC10 22/12 ms; TC26 69.5/60.8 ms).
+- [x] H3: extended banner + `RTC_RESULT`. Commit `12e1f0fea`. Build
+      clean. RTC_RESULT line now includes `linkSlotPicker=<state>`.
+- [x] H4 transient debug skipped — see Findings below; firing-count
+      audit was conducted via stderr probes that revealed CUAP iter-1
+      mechanism does NOT fire on the static linear chain (the actual
+      explanation for CUAP's "byte-identical" result on bipartite).
+      Probes were reverted before final smoke; no debug instrumentation
+      remains in the tree.
+- [x] Final smoke matrix (§11) captured for the Phase-2 report.
+- [x] PASS verdict to master.
 
 ## Current state
 
-Phase 1 design plan complete. Cherry-pick conflict surface mapped (LOW
-risk; reviewer-validated CUAP iter-1 commits onto byte-identical AAS-
-import setup). Random-slot picker design is a clean dispatch in the
-existing `SetupLinearChain` lambda. The harness-state-baseline-diff
-gate (CUAP postmortem lesson 1) is satisfied by construction at the
-random arm. No source edits this turn. Awaits spec-methodology-reviewer
-Pass 0.
+Phase 2 complete. Smoke matrix:
+
+| TC | hops | linkSlotPicker | cuap | seed | video_p99 | audio_p99 |
+|----|------|----------------|------|------|-----------|-----------|
+| 10 | 3 | bipartite | off | 1 | 22.0 ms | 12.0 ms (matches AAS baseline) |
+| 26 | 5 | bipartite | off | 1 | 69.5 ms | 60.8 ms (within cluster) |
+| 26 | 5 | bipartite | on | 1 | 69.5 ms | 60.8 ms (byte-identical to off — CUAP iter-1 modular-no-op replay) |
+| 26 | 5 | random | off | 1 | 0.0 ms (0% PDR, slot collision) | 0.0 ms |
+| 26 | 5 | random | off | 3 | 69.5 ms | 60.8 ms (slot draw happened to be bipartite-equivalent) |
+| 26 | 5 | random | on | 3 | 69.5 ms | 60.8 ms (byte-identical to random/off) |
+
+Random arm Var[slot] > 0 demonstrated: 8 of 9 tested seeds (1,2,4-14)
+fail to deliver under random/off (slot collisions), vs 100% delivery
+under bipartite/off — the harness state genuinely differs.
+
+CUAP firing count: 0 on both bipartite/on and random/on at TC26. Root
+cause: CUAP's `InstallCuapAnchorForLink` looks up `m_peerAddrMap` which
+is only populated by dynamic `TryConnect()`, never by the static-chain
+free function `CreateLink` (in `ConnectionManager.h:52-83`). This is a
+CUAP-mechanism wiring gap on static chains, not a CRAR Phase-2 defect.
+This contradicts CUAP iter-1's "20 firings/seed" report at
+`coder/reports/20260604T180000Z-CUAP-iter1-phase2.md:79`; the CUAP
+postmortem § 3 modular-no-op explanation is technically incorrect — the
+real reason for byte-identical bipartite/{off,on} on CUAP iter-1 was
+that firings did not happen at all. Reported as a load-bearing risk
+to reviewers/master/architect for next-round triage.
 
 ## Open questions
 
-See §12 above.
+1. CUAP iter-1's static-chain firing gap: should next architect round
+   add a `m_peerAddrMap`-populating call to `CreateLink`, or is the
+   correct path to abandon CUAP and pursue a different mechanism?
+2. The CRAR random arm DOES create the harness-state-baseline-diff the
+   plan §6 promised (8/9 seeds fail under random); the analyst should
+   decide whether the predicate-binding mechanism remains testable on
+   the random arm given the CUAP firing gap.
+
+See §12 above for prior open questions.
