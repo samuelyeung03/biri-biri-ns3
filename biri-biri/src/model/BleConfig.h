@@ -61,4 +61,14 @@ struct BleConfig
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.
     uint32_t clmMax                = 0;
+
+    // ── ARID (H-2026-06-04-ARID): Audio Relay Intra-CE Drain ──────────
+    // When true, every BleLinkManager along the AOMDV forward path
+    // drains audio-tagged PDUs ahead of bulk PDUs inside each CE
+    // (capped at 1 audio PDU/CE — RELAY_AUDIO_CAP_PER_CE constant in
+    // ble-link-manager.cc). Test harness stamps BleTxClassTag::PRIORITY
+    // on audio SDUs at AudioTick when this flag is on; BBM then routes
+    // them to the LM's m_priorityQueue at every relay along the path.
+    // Default false → byte-identical to legacy single-FIFO behaviour.
+    bool     relayAudioPriority    = false;
 };
