@@ -12,6 +12,7 @@
 #include "ns3/ble-bb-manager.h"
 #include "ns3/ble-link-manager.h"
 #include "ns3/ble-phy.h"
+#include "ns3/ble-tx-class-tag.h"
 
 #include "../src/protocol/AodvRouting.h"
 #include "../src/protocol/FloodRouting.h"
@@ -108,6 +109,19 @@ static uint32_t g_tcHops     = 3;
 //   firstHop  — schedule next AudioTick at (next source→relay1 CE anchor − Δ_safe).
 static std::string g_audioAlign = "off";
 
+// ARID (H-2026-06-04-ARID) flag: relay-side priority drain policy.
+//   off — single-FIFO m_queue at every LM (legacy, byte-identical).
+//   on  — AudioTick stamps BleTxClassTag::PRIORITY on every audio SDU;
+//         BBM routes priority items to the LM's m_priorityQueue at every
+//         LM along the AOMDV forward path; LM drains 1 audio PDU/CE
+//         ahead of bulk inside the same CE.
+static std::string g_relayAudioPriority = "off";
+
+// ARID smoke counter: increments at AudioTick whenever a PRIORITY tag
+// is attached. Mirrors per-flow priority-stamp frequency at the suite
+// level so the smoke run can confirm the mechanism is firing.
+static uint64_t g_aridAudioTagged = 0;
+
 // Tester seed plumbing (per master directive, option (b)): CommonSetup calls
 // RngSeedManager::SetRun(1) unconditionally so --RngRun is overwritten. We
 // expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
@@ -143,6 +157,7 @@ static void ResetRtcCounters()
     g_audioOwdSamples.clear();
     g_videoOwdSamples.clear();
     g_audioNextNominal = ns3::Time(0);
+    g_aridAudioTagged = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -206,6 +221,16 @@ static void AudioTick()
 
     Ptr<Packet> pkt = Create<Packet>(AUDIO_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
+    // ARID: stamp PRIORITY class on every audio SDU when relayAudioPriority
+    // is enabled. The tag rides through the routing engine and is read at
+    // BleBBManager::HandlePacket dequeue (each relay) — which routes the
+    // item to the LM's priority queue. When off, no tag is attached and
+    // the item lands in the legacy m_queue path.
+    if (s_ble.relayAudioPriority)
+    {
+        pkt->AddPacketTag(BleTxClassTag(BleTxClassTag::PRIORITY));
+        g_aridAudioTagged++;
+    }
     SendSdu(s_sim.srcNode, s_sim.dstNode, AUDIO_SEQ_BASE + g_audioSeq++, pkt, nowUs);
 
     g_audioNextNominal += AUDIO_INTERVAL;
@@ -491,7 +516,9 @@ static void PrintRtcResults(const std::string& label)
         double ap99 = PercentileMs(g_audioOwdSamples, 0.99);
         std::cout << "  AUDIO  p50=" << ap50 << "ms p95=" << ap95
                   << "ms p99=" << ap99 << "ms n=" << g_audioOwdSamples.size()
-                  << " align=" << g_audioAlign << "\n";
+                  << " align=" << g_audioAlign
+                  << " relayAudioPriority=" << g_relayAudioPriority
+                  << " arid_tagged=" << g_aridAudioTagged << "\n";
     }
     if (g_enableChat) {
         uint64_t chatTx = g_chatSeq;
@@ -524,7 +551,9 @@ static void PrintRtcResults(const std::string& label)
               << " audio_pdr=" << (g_audioSeq > 0 ? 100.0*g_audioRx/g_audioSeq : 0.0)
               << " audio_owd_ms=" << (g_audioRx > 0 ? g_audioOwdSumUs/g_audioRx/1000.0 : 0.0)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
-              << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0) << "\n";
+              << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
+              << " relayAudioPriority=" << g_relayAudioPriority
+              << " arid_tagged=" << g_aridAudioTagged << "\n";
     std::cout << "===================\n";
 }
 
@@ -870,8 +899,22 @@ int main(int argc, char* argv[])
     cmd.AddValue("routing",  "Routing (0-3)",             routingArg);
     cmd.AddValue("hops",     "Hop count for TC2",         g_tcHops);
     cmd.AddValue("audioAlign","AAS audio source pacing: off | firstHop", g_audioAlign);
+    cmd.AddValue("relayAudioPriority",
+                 "ARID two-class drain at relay LMs: off | on", g_relayAudioPriority);
     cmd.AddValue("seed",     "Tester seed plumbing: applied via RngSeedManager::SetRun after per-TC CommonSetup.", g_seed);
     cmd.Parse(argc, argv);
+
+    // ARID: validate flag string, push to BleConfig, seed the static
+    // class default so dynamically-spawned LMs inherit it. Reject
+    // unknown strings the same way --audioAlign would (string-typed
+    // for symmetry with AAS).
+    if (g_relayAudioPriority != "off" && g_relayAudioPriority != "on") {
+        std::cerr << "Unknown --relayAudioPriority value: " << g_relayAudioPriority
+                  << " (expected: off | on)\n";
+        return 1;
+    }
+    s_ble.relayAudioPriority = (g_relayAudioPriority == "on");
+    BleLinkManager::SetDefaultRelayAudioPriorityEnabled(s_ble.relayAudioPriority);
 
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
@@ -882,7 +925,9 @@ int main(int argc, char* argv[])
 
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
-              << " run=" << g_tcRun << " routing=" << routingArg << "\n";
+              << " run=" << g_tcRun << " routing=" << routingArg
+              << " audioAlign=" << g_audioAlign
+              << " relayAudioPriority=" << g_relayAudioPriority << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
