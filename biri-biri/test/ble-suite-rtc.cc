@@ -164,6 +164,7 @@ static void ResetRtcCounters()
     g_audioOwdSamples.clear();
     g_videoOwdSamples.clear();
     g_audioNextNominal = ns3::Time(0);
+    g_videoNextNominal = ns3::Time(0);
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
