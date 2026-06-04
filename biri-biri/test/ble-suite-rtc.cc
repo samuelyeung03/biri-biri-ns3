@@ -23,6 +23,7 @@
 #include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <algorithm>
 
 using namespace ns3;
 
@@ -77,6 +78,10 @@ static uint64_t g_pingOwdSumUs = 0;
 static uint64_t g_idrRx = 0;
 static uint32_t g_idrSent = 0;
 
+// AAS (H-2026-06-03) telemetry: raw OWD samples for percentile reporting.
+static std::vector<uint64_t> g_audioOwdSamples;
+static std::vector<uint64_t> g_videoOwdSamples;
+
 static uint32_t g_flow2Src2 = 0, g_flow2Dst2 = 0;
 static uint32_t g_flow2Seq2 = 0;
 static uint64_t g_flow2Rx2  = 0, g_flow2OwdSumUs2 = 0;
@@ -98,6 +103,25 @@ static bool     g_enableIdr   = false;
 static bool     g_enableFlow2 = false;
 static uint32_t g_tcHops     = 3;
 
+// AAS (H-2026-06-03) flag: source-side audio pacing policy.
+//   off       — preserve baseline 20ms-fixed inter-arrival cadence.
+//   firstHop  — schedule next AudioTick at (next source→relay1 CE anchor − Δ_safe).
+static std::string g_audioAlign = "off";
+
+// Tester seed plumbing (per master directive, option (b)): CommonSetup calls
+// RngSeedManager::SetRun(1) unconditionally so --RngRun is overwritten. We
+// expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
+// per-TC setup has run, before Simulator::Run().
+static uint32_t g_seed = 1;
+static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
+
+// AAS: nominal grid time for the *next* audio emission. Advances by exactly
+// AUDIO_INTERVAL each tick so the average emission rate stays 50 pps even
+// when individual frames are shifted within their 20ms window to align
+// with the next CE anchor. When g_audioAlign == "off" the actual fire time
+// equals the nominal grid time (byte-identical to baseline).
+static ns3::Time g_audioNextNominal = ns3::Seconds(0);
+
 static const uint32_t VIDEO_SEQ_BASE = 0x00000000u;
 static const uint32_t AUDIO_SEQ_BASE = 0x10000000u;
 static const uint32_t CHAT_SEQ_BASE  = 0x20000000u;
@@ -116,14 +140,21 @@ static void ResetRtcCounters()
     g_pingOwdSumUs = 0;
     g_idrRx = 0; g_idrSent = 0;
     g_flow2Seq2 = g_flow2Rx2 = g_flow2OwdSumUs2 = 0;
+    g_audioOwdSamples.clear();
+    g_videoOwdSamples.clear();
+    g_audioNextNominal = ns3::Time(0);
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
                             uint8_t /*hops*/)
 {
-    if (pktSize == VIDEO_STRIPPED) { g_videoRx++; g_videoOwdSumUs += owdUs; }
+    if (pktSize == VIDEO_STRIPPED) {
+        g_videoRx++; g_videoOwdSumUs += owdUs;
+        g_videoOwdSamples.push_back(owdUs);
+    }
     else if (pktSize == AUDIO_STRIPPED) {
         g_audioRx++; g_audioOwdSumUs += owdUs; g_audioOwdSumSqUs += owdUs * owdUs;
+        g_audioOwdSamples.push_back(owdUs);
     }
     else if (pktSize == CHAT_STRIPPED && g_enableChat) { g_chatRx++; }
     else if (pktSize == PING_STRIPPED) { g_pingRx++; g_pingOwdSumUs += owdUs; }
@@ -168,10 +199,67 @@ static void VideoTick()
 static void AudioTick()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime) return;
+    // AAS: lazy-init the nominal grid on the first call. Subsequent ticks
+    // always advance by exactly AUDIO_INTERVAL so the average rate is 50 pps
+    // regardless of how individual fire times are shifted.
+    if (g_audioNextNominal == Time(0)) g_audioNextNominal = Simulator::Now();
+
     Ptr<Packet> pkt = Create<Packet>(AUDIO_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     SendSdu(s_sim.srcNode, s_sim.dstNode, AUDIO_SEQ_BASE + g_audioSeq++, pkt, nowUs);
-    Simulator::Schedule(AUDIO_INTERVAL, &AudioTick);
+
+    g_audioNextNominal += AUDIO_INTERVAL;
+    Time nextFire = g_audioNextNominal;
+
+    if (g_audioAlign == "firstHop") {
+        // Per-packet anchor-alignment trace (instrumentation only — does not
+        // alter AAS behavior). Captures the raw GetNextCeAnchor() value and
+        // whether this tick shifted to anchor-derived fire vs. nominal grid.
+        Time anchorRaw = Time(0);
+        bool tookAnchorPath = false;
+        auto* srcNode = BleNode::GetInstance(s_sim.srcNode);
+        if (srcNode) {
+            const auto& cb = srcNode->GetRoutingManager().GetCallbacks();
+            uint32_t firstHop = UINT32_MAX;
+            if (cb.getNextHop) firstHop = cb.getNextHop(s_sim.srcNode, s_sim.dstNode);
+            if (firstHop != UINT32_MAX && firstHop != s_sim.srcNode) {
+                Time anchor = srcNode->GetNextOutboundCeAnchor(firstHop);
+                anchorRaw = anchor;
+                // Walk forward by CI to find the latest anchor in (Now, nominal].
+                // Land Δ_safe before that anchor. If no anchor falls in the
+                // codec window, fall back to the nominal grid (no shift).
+                if (anchor > Simulator::Now()) {
+                    Time ci   = MicroSeconds(s_ble.connIntervalUnits * 1250u);
+                    Time best = Time(0);
+                    Time a    = anchor;
+                    int guard = 0;
+                    while (a <= g_audioNextNominal && guard++ < 64) {
+                        best = a;
+                        if (ci <= MicroSeconds(0)) break;
+                        a = a + ci;
+                    }
+                    if (best > Simulator::Now()) {
+                        Time target = best - AUDIO_ALIGN_SAFE;
+                        if (target > Simulator::Now() && target <= g_audioNextNominal) {
+                            nextFire = target;
+                            tookAnchorPath = true;
+                        }
+                    }
+                }
+            }
+        }
+        std::cout << "AAS_TRACE seq=" << (g_audioSeq - 1)
+                  << " now_us=" << Simulator::Now().GetMicroSeconds()
+                  << " anchor_us=" << anchorRaw.GetMicroSeconds()
+                  << " path=" << (tookAnchorPath ? "anchor" : "fallback")
+                  << " nominal_us=" << g_audioNextNominal.GetMicroSeconds()
+                  << " chosen_us=" << nextFire.GetMicroSeconds()
+                  << "\n";
+    }
+
+    Time delay = nextFire - Simulator::Now();
+    if (delay <= MicroSeconds(0)) delay = AUDIO_INTERVAL;  // safety
+    Simulator::Schedule(delay, &AudioTick);
 }
 
 static void ChatTick()
@@ -330,7 +418,29 @@ static void ScheduleRouteDiscovery()
         s_sim.srcNode, s_sim.dstNode, {0.7, 1.5, 2.5});
 }
 
+static void ScheduleRouteDiscoveryLong()
+{
+    auto srcApp = DynamicCast<BleNode>(s_nodes.Get(s_sim.srcNode)->GetApplication(0));
+    srcApp->GetRoutingManager().ScheduleDiscoveryWithRetries(
+        s_sim.srcNode, s_sim.dstNode, {0.7, 1.5, 2.5, 4.0, 6.0});
+}
+
 // ── Results printer ───────────────────────────────────────────────────────
+// AAS (H-2026-06-03): compute p50/p95/p99 of a sorted-on-the-fly samples
+// vector. Caller passes a non-const ref because we sort it in place.
+// Returns 0.0 ms when the vector is empty.
+static double PercentileMs(std::vector<uint64_t>& samples, double q)
+{
+    if (samples.empty()) return 0.0;
+    std::sort(samples.begin(), samples.end());
+    // Nearest-rank: idx = ceil(q * n) - 1, clamped to [0, n-1].
+    std::size_t n = samples.size();
+    std::size_t idx = static_cast<std::size_t>(std::ceil(q * n));
+    if (idx == 0) idx = 1;
+    if (idx > n)  idx = n;
+    return samples[idx - 1] / 1000.0;
+}
+
 static void PrintRtcResults(const std::string& label)
 {
     double dataDurS = std::max(0.01, s_simTime - s_dataStartTime);
@@ -350,6 +460,12 @@ static void PrintRtcResults(const std::string& label)
         std::cout << "  VIDEO  tx=" << videoTx << " rx=" << g_videoRx
                   << " PDR=" << std::fixed << std::setprecision(1) << videoPdr << "%"
                   << " OWD=" << videoOwd << "ms bitrate=" << videoBr << "kbps\n";
+        // AAS: video p50/p95/p99 (samples sorted in place).
+        double vp50 = PercentileMs(g_videoOwdSamples, 0.50);
+        double vp95 = PercentileMs(g_videoOwdSamples, 0.95);
+        double vp99 = PercentileMs(g_videoOwdSamples, 0.99);
+        std::cout << "  VIDEO  p50=" << vp50 << "ms p95=" << vp95
+                  << "ms p99=" << vp99 << "ms n=" << g_videoOwdSamples.size() << "\n";
         if (g_enableIdr)
             std::cout << "  IDR    sent=" << g_idrSent << " rx=" << g_idrRx
                       << " PDR=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0) << "%\n";
@@ -369,6 +485,13 @@ static void PrintRtcResults(const std::string& label)
                   << " PDR=" << std::setprecision(1) << audioPdr << "%"
                   << " OWD=" << audioOwd << "ms jitter=" << audioJitter << "ms"
                   << " bitrate=" << audioBr << "kbps\n";
+        // AAS: audio p50/p95/p99 (samples sorted in place).
+        double ap50 = PercentileMs(g_audioOwdSamples, 0.50);
+        double ap95 = PercentileMs(g_audioOwdSamples, 0.95);
+        double ap99 = PercentileMs(g_audioOwdSamples, 0.99);
+        std::cout << "  AUDIO  p50=" << ap50 << "ms p95=" << ap95
+                  << "ms p99=" << ap99 << "ms n=" << g_audioOwdSamples.size()
+                  << " align=" << g_audioAlign << "\n";
     }
     if (g_enableChat) {
         uint64_t chatTx = g_chatSeq;
@@ -427,6 +550,11 @@ static void SetupTC7(uint32_t rm) {
     uint32_t nNodes = 50; CommonSetup(nNodes, 60);
     g_enableVideo = true; g_tcCi = 40; s_ble.connIntervalUnits = 40;
     s_sim.srcNode = 0; s_sim.dstNode = 49; s_dataStartTime = 15.0;
+    // Tester seed override: CommonSetup hardcodes SetRun(1); for random-topology
+    // TCs we must re-seed BEFORE generating positions so different seeds give
+    // different topologies. (Chain TCs don't need this since their topology
+    // is deterministic.)
+    RngSeedManager::SetRun(g_seed);
     Ptr<UniformRandomVariable> rng = CreateObject<UniformRandomVariable>();
     rng->SetAttribute("Min", DoubleValue(0.0));
     rng->SetAttribute("Max", DoubleValue(100.0));
@@ -441,8 +569,25 @@ static void SetupTC7(uint32_t rm) {
                 double d = s_nodes.Get(i)->GetObject<MobilityModel>()->GetDistanceFrom(
                     s_nodes.Get(j)->GetObject<MobilityModel>());
                 if (d <= 25.0) {
-                    uint32_t slot = s_ctx->nodeUsedSlots[i].size();
-                    CreateLink(i, j, 40, s_bleDevices, s_ble, s_ctx, slot, maxPeers+1);
+                    const uint32_t maxOffsetSlots = maxPeers + 1;
+                    uint32_t slot = maxOffsetSlots;
+                    for (uint32_t k = 0; k < maxOffsetSlots; ++k) {
+                        if (!s_ctx->nodeUsedSlots[i].count(k) &&
+                            !s_ctx->nodeUsedSlots[j].count(k)) {
+                            slot = k;
+                            break;
+                        }
+                    }
+                    if (slot == maxOffsetSlots) {
+                        uint32_t bestConflicts = 3;
+                        slot = 0;
+                        for (uint32_t s = 0; s < maxOffsetSlots; ++s) {
+                            uint32_t c = (s_ctx->nodeUsedSlots[i].count(s) ? 1u : 0u)
+                                       + (s_ctx->nodeUsedSlots[j].count(s) ? 1u : 0u);
+                            if (c < bestConflicts) { bestConflicts = c; slot = s; }
+                        }
+                    }
+                    CreateLink(i, j, 40, s_bleDevices, s_ble, s_ctx, slot, maxOffsetSlots);
                     pc++;
                 }
             }
@@ -456,8 +601,8 @@ static void SetupTC8() { CommonSetup(2, 20); g_enableVideo = true;
     SetupLinearChain(2, g_tcDistance, g_tcCi, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC9() { CommonSetup(2, 20); g_enableVideo = g_enableAudio = true;
     SetupLinearChain(2, g_tcDistance, g_tcCi, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
-static void SetupTC10() { CommonSetup(3, 30); g_enableVideo = true;
-    uint32_t ci = (g_tcRun == "B") ? 40u : 6u; g_tcCi = ci; s_ble.connIntervalUnits = ci;
+static void SetupTC10() { CommonSetup(3, 30); g_enableVideo = g_enableAudio = true;
+    uint32_t ci = (g_tcRun == "B") ? 40u : g_tcCi; g_tcCi = ci; s_ble.connIntervalUnits = ci;
     SetupLinearChain(3, g_tcDistance, ci, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC11() { CommonSetup(4, 30); g_enableVideo = g_enableAudio = true;
     g_tcBiribiri = true; s_ble.biriBiri = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
@@ -569,6 +714,11 @@ static void SetupTC25() {
     uint32_t nNodes = 20; CommonSetup(nNodes, 60);
     g_enableVideo = true; g_tcCi = 40; s_ble.connIntervalUnits = 40;
     s_sim.srcNode = 0; s_sim.dstNode = 19; s_dataStartTime = 10.0;
+    // Tester seed override: CommonSetup hardcodes SetRun(1); for random-topology
+    // TCs we must re-seed BEFORE generating positions so different seeds give
+    // different topologies. (Chain TCs don't need this since their topology
+    // is deterministic.)
+    RngSeedManager::SetRun(g_seed);
     Ptr<UniformRandomVariable> rng = CreateObject<UniformRandomVariable>();
     rng->SetAttribute("Min", DoubleValue(0.0));
     rng->SetAttribute("Max", DoubleValue(60.0));
@@ -583,8 +733,25 @@ static void SetupTC25() {
                 double d = s_nodes.Get(i)->GetObject<MobilityModel>()->GetDistanceFrom(
                     s_nodes.Get(j)->GetObject<MobilityModel>());
                 if (d <= 20.0) {
-                    uint32_t slot = s_ctx->nodeUsedSlots[i].size();
-                    CreateLink(i, j, 40, s_bleDevices, s_ble, s_ctx, slot, maxPeers+1);
+                    const uint32_t maxOffsetSlots = maxPeers + 1;
+                    uint32_t slot = maxOffsetSlots;
+                    for (uint32_t k = 0; k < maxOffsetSlots; ++k) {
+                        if (!s_ctx->nodeUsedSlots[i].count(k) &&
+                            !s_ctx->nodeUsedSlots[j].count(k)) {
+                            slot = k;
+                            break;
+                        }
+                    }
+                    if (slot == maxOffsetSlots) {
+                        uint32_t bestConflicts = 3;
+                        slot = 0;
+                        for (uint32_t s = 0; s < maxOffsetSlots; ++s) {
+                            uint32_t c = (s_ctx->nodeUsedSlots[i].count(s) ? 1u : 0u)
+                                       + (s_ctx->nodeUsedSlots[j].count(s) ? 1u : 0u);
+                            if (c < bestConflicts) { bestConflicts = c; slot = s; }
+                        }
+                    }
+                    CreateLink(i, j, 40, s_bleDevices, s_ble, s_ctx, slot, maxOffsetSlots);
                     pc++;
                 }
             }
@@ -593,12 +760,106 @@ static void SetupTC25() {
     ScheduleRouteDiscovery(); ScheduleRtcTraffic();
 }
 
+static void SetupTC26() {
+    // Joint video+audio over a parameterised linear chain.
+    // Used by the master to scale a winning hypothesis (e.g., AAS) from
+    // H=3 (TC10/TC11) to H=5 / H=10 / etc.
+    //   --hops=N      → N-hop chain (N+1 nodes); default 5
+    //   --ci=12       → CI=15 ms baseline
+    //   --phy=2       → 2M PHY
+    //   --simTime=…   → CommonSetup picks 30 s by default
+    //   --routing=2   → AOMDV (the round-1 default)
+    //   biribiri=off  (this is the analogue of TC10, not TC11)
+    if (g_tcHops < 1) g_tcHops = 5;          // sensible default for the master plan
+    uint32_t n = g_tcHops + 1;
+    CommonSetup(n, 40);
+    // Harden warm-up for longer chains (H=5+): push data start to 8s and
+    // use the extended retry list so AOMDV route discovery has enough time
+    // to converge on the linear chain before traffic begins.
+    s_dataStartTime = 8.0;
+    s_sim.dataStartTime = s_dataStartTime;
+    g_enableVideo = g_enableAudio = true;
+    SetupLinearChain(n, g_tcDistance, g_tcCi, 2);
+    ScheduleRouteDiscoveryLong();
+    ScheduleRtcTraffic();
+}
+
+static void SetupTC27() {
+    // 50-node random mesh, 100m × 100m, link range 70m, maxPeers=6.
+    // Master plan: scale a winning hypothesis (e.g., AAS) from H=5 chain
+    // (TC26) to a realistic 50-node random topology.
+    //   --ci=12             → CI=15 ms baseline
+    //   --ci=6 --biribiri=true → CI=7.5 ms biribiri=on (secondary regime)
+    //   --phy=2             → 2M PHY (default for the master plan)
+    //   --routing=2         → AOMDV
+    //   --simTime=…         → CommonSetup picks 60 s by default for this TC
+    constexpr uint32_t nNodes = 50;
+    CommonSetup(nNodes, 60);
+    g_enableVideo = g_enableAudio = true;
+    s_sim.srcNode = 0; s_sim.dstNode = nNodes - 1;
+    s_dataStartTime = 15.0;
+    s_sim.dataStartTime = s_dataStartTime;
+
+    // Tester seed override: CommonSetup hardcodes SetRun(1); for random-topology
+    // TCs we must re-seed BEFORE generating positions so different seeds give
+    // different topologies. (Chain TCs don't need this since their topology
+    // is deterministic.)
+    RngSeedManager::SetRun(g_seed);
+
+    // Random placement in 100m × 100m square
+    Ptr<UniformRandomVariable> rng = CreateObject<UniformRandomVariable>();
+    rng->SetAttribute("Min", DoubleValue(0.0));
+    rng->SetAttribute("Max", DoubleValue(100.0));
+    for (uint32_t i = 0; i < nNodes; ++i) {
+        s_nodes.Get(i)->GetObject<MobilityModel>()->SetPosition(
+            Vector(rng->GetValue(), rng->GetValue(), 0));
+    }
+
+    // Link establishment: range 70m, maxPeers=6 (matches findings.md sweep)
+    constexpr uint32_t maxPeers = 6;
+    Simulator::Schedule(MilliSeconds(200), [nNodes, maxPeers]() {
+        for (uint32_t i = 0; i < nNodes; ++i) {
+            uint32_t pc = 0;
+            for (uint32_t j = i + 1; j < nNodes && pc < maxPeers; ++j) {
+                double d = s_nodes.Get(i)->GetObject<MobilityModel>()->GetDistanceFrom(
+                    s_nodes.Get(j)->GetObject<MobilityModel>());
+                if (d <= 70.0) {
+                    const uint32_t maxOffsetSlots = maxPeers + 1;
+                    uint32_t slot = maxOffsetSlots;
+                    for (uint32_t k = 0; k < maxOffsetSlots; ++k) {
+                        if (!s_ctx->nodeUsedSlots[i].count(k) &&
+                            !s_ctx->nodeUsedSlots[j].count(k)) {
+                            slot = k;
+                            break;
+                        }
+                    }
+                    if (slot == maxOffsetSlots) {
+                        uint32_t bestConflicts = 3;
+                        slot = 0;
+                        for (uint32_t s = 0; s < maxOffsetSlots; ++s) {
+                            uint32_t c = (s_ctx->nodeUsedSlots[i].count(s) ? 1u : 0u)
+                                       + (s_ctx->nodeUsedSlots[j].count(s) ? 1u : 0u);
+                            if (c < bestConflicts) { bestConflicts = c; slot = s; }
+                        }
+                    }
+                    CreateLink(i, j, g_tcCi, s_bleDevices, s_ble, s_ctx, slot, maxOffsetSlots);
+                    pc++;
+                }
+            }
+        }
+    });
+
+    // Use the long route-discovery retries (already present from TC26 turn)
+    ScheduleRouteDiscoveryLong();
+    ScheduleRtcTraffic();
+}
+
 // ── main ─────────────────────────────────────────────────────────────────
 int main(int argc, char* argv[])
 {
     uint32_t routingArg = 2;
     CommandLine cmd(__FILE__);
-    cmd.AddValue("tc",       "Test case (1-25)",          g_tcNum);
+    cmd.AddValue("tc",       "Test case (1-27)",          g_tcNum);
     cmd.AddValue("phy",      "PHY mode (1/2/8)",          g_phyMode);
     cmd.AddValue("ci",       "CI in 1.25ms units",        g_tcCi);
     cmd.AddValue("noise",    "Enable PHY noise",          g_tcNoise);
@@ -608,6 +869,8 @@ int main(int argc, char* argv[])
     cmd.AddValue("distance", "Node spacing (m)",          g_tcDistance);
     cmd.AddValue("routing",  "Routing (0-3)",             routingArg);
     cmd.AddValue("hops",     "Hop count for TC2",         g_tcHops);
+    cmd.AddValue("audioAlign","AAS audio source pacing: off | firstHop", g_audioAlign);
+    cmd.AddValue("seed",     "Tester seed plumbing: applied via RngSeedManager::SetRun after per-TC CommonSetup.", g_seed);
     cmd.Parse(argc, argv);
 
     switch (routingArg) {
@@ -647,10 +910,16 @@ int main(int argc, char* argv[])
         case 23: SetupTC23(); break;
         case 24: SetupTC24(); break;
         case 25: SetupTC25(); break;
+        case 26: SetupTC26(); break;
+        case 27: SetupTC27(); break;
         default:
-            std::cerr << "Unknown TC " << g_tcNum << " (valid: 1-25)\n";
+            std::cerr << "Unknown TC " << g_tcNum << " (valid: 1-27)\n";
             return 1;
     }
+
+    // Tester seed plumbing: per-TC SetupTC*() calls CommonSetup which forces
+    // RngSeedManager::SetRun(1). Override here, after that, before Run().
+    RngSeedManager::SetRun(g_seed);
 
     Simulator::Stop(Seconds(s_simTime + 0.5));
     Simulator::Run();
