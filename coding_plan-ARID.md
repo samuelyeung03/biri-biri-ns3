@@ -2,10 +2,16 @@
 
 ## Current state
 
-- **Phase**: 1 (design plan). NO source edits this turn.
-- **Worktree**: `/home/samuelyeung03/ns3/biri-biri-ns3-arid`, branch `H-2026-06-04-ARID`, HEAD `85ec5211c` (setup commit imports validated AAS implementation byte-identical to `-aas`).
-- **AFCD scaffolding NOT on this worktree**: confirmed by `grep BleTxClassTag` returning only DSR-internal symbols. ARID must port the AFCD-shape relay-LM priority queue + `BleTxClassTag` plumbing onto the AAS-baseline tree from scratch (architect N's "≈ AFCD's 191 net lines + ~5 lines" estimate is the right surface size).
-- **Composes with**: AAS (validated; default-on for TC26 H=5 chain experiments via `--audioAlign=firstHop`). AAS is orthogonal and stays untouched.
+- **Phase**: 2 (implementation) — COMPLETE on this turn. All 7 hunks landed across 5 commits (H1+H1b combined into commit 1; H2+H3 combined into commit 2 because the .h declarations and .cc bodies must land together to compile). Tree clean. Awaiting code-reviewer + spec-methodology-reviewer Pass A in parallel.
+- **Worktree**: `/home/samuelyeung03/ns3/biri-biri-ns3-arid`, branch `H-2026-06-04-ARID`. New HEAD `e36d98cef` (5 phase-2 commits on top of setup `85ec5211c`).
+- **Build**: clean (clang-18 optimized; pre-existing `-Wunused-function` warnings unrelated to ARID).
+- **Default-off byte-identity (4 arms, single-seed)**: all reproduce AAS-baseline figures:
+  - TC10 default + explicit-off: video_p99=22.0 / audio_p99=12.0 / arid_tagged=0
+  - TC26 default + explicit-off: video_p99=69.5 / audio_p99=60.8 / arid_tagged=0
+- **ARID-on smoke (single-seed)**: mechanism fires (arid_tagged=g_audioSeq), non-zero rx, output diverges from off-arm at TC26.
+  - TC10 on: video_p99=23.0 / audio_p99=8.3 / arid_tagged=1351 (video rx 270/270, audio rx 1350/1351)
+  - TC26 on: video_p99=75.5 / audio_p99=60.8 / arid_tagged=1601 (video rx 320/320, audio rx 1571/1601)
+- **No multi-seed runs / no statistical analysis** — tester owns paired n=20 sweep + analyst owns MATCH/MISMATCH adjudication.
 
 ## Mechanism summary (architect N restated)
 
@@ -166,17 +172,17 @@ NOT included in this report: predicted Δ values. Analyst owns the prediction.
 
 ## Sequence of changes (Phase 2 tick boxes)
 
-- [ ] Phase 1 — design plan (this doc) — AWAITING PASS 0
-- [ ] H1+H1b — `ble-tx-class-tag.{h,cc}` + CMakeLists registration
-- [ ] H2 — `ble-link-manager.h` declarations
-- [ ] H3 — `ble-link-manager.cc` body (priority drain + counter reset + MD union + ctor + static default)
-- [ ] H4 — `ble-bb-manager.cc` BBM tag-aware enqueue + frag-loop re-stamp
-- [ ] H5 — `BleConfig.h` field
-- [ ] H6 — `ble-suite-rtc.cc` CLI flag + AudioTick stamp + RTC_RESULT
-- [ ] Smoke verification per hunk (TC10 + TC26 single-seed; default-off byte-identity)
-- [ ] Build clean (`./ns3 build` with clang-18); fix `clang++` PATH if missing (per AAS quirk note)
-- [ ] Final commit `git status` clean
+- [x] Phase 1 — design plan (this doc) — PASS-0 PASSed (`spec-methodology-reviewer/reports/20260604T041955Z-ARID-pass0.md`)
+- [x] H1+H1b — `ble-tx-class-tag.{h,cc}` + CMakeLists registration — commit `ad94de152`
+- [x] H2 — `ble-link-manager.h` declarations — commit `2d7f74ce0` (combined with H3)
+- [x] H3 — `ble-link-manager.cc` body (priority drain + counter reset + MD union + ctor + static default) — commit `2d7f74ce0`
+- [x] H4 — `ble-bb-manager.cc` BBM tag-aware enqueue + frag-loop re-stamp — commit `aad17ec97`
+- [x] H5 — `BleConfig.h` field — commit `5ff1c9c84`
+- [x] H6 — `ble-suite-rtc.cc` CLI flag + AudioTick stamp + RTC_RESULT — commit `e36d98cef`
+- [x] Smoke verification per hunk (TC10 + TC26 single-seed; default-off byte-identity)
+- [x] Build clean (`./ns3 build` with clang-18)
+- [x] Final commit `git status` clean (only untracked `.research-state.md` — debugger-owned, not coder-modifiable)
 
 ## Open questions for master / Pass 0
 
-- (none blocking; risks above are all in-Pass-0-scope adjudications)
+- (none blocking; Pass 0 PASSed; awaiting Pass A)
