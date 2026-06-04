@@ -115,12 +115,18 @@ static uint32_t g_tcHops     = 3;
 //   firstHop  — schedule next AudioTick at (next source→relay1 CE anchor − Δ_safe).
 static std::string g_audioAlign = "off";
 
+// AVS (H-2026-06-05) flag: source-side video pacing policy.
+//   off       — preserve baseline VIDEO_INTERVAL-fixed cadence.
+//   firstHop  — schedule next VideoTick at (next source→relay1 CE anchor − Δ_safe).
+static std::string g_videoAlign = "off";
+
 // Tester seed plumbing (per master directive, option (b)): CommonSetup calls
 // RngSeedManager::SetRun(1) unconditionally so --RngRun is overwritten. We
 // expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
 // per-TC setup has run, before Simulator::Run().
 static uint32_t g_seed = 1;
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
+static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
 // AAS: nominal grid time for the *next* audio emission. Advances by exactly
 // AUDIO_INTERVAL each tick so the average emission rate stays 50 pps even
@@ -128,6 +134,14 @@ static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 // with the next CE anchor. When g_audioAlign == "off" the actual fire time
 // equals the nominal grid time (byte-identical to baseline).
 static ns3::Time g_audioNextNominal = ns3::Seconds(0);
+
+// AVS (H-2026-06-05): nominal grid time for the *next* video emission.
+// Mirrors g_audioNextNominal: advances by VIDEO_INTERVAL each tick so the
+// average emission rate is preserved (1/VIDEO_INTERVAL) even when individual
+// frames are shifted within their codec window to align with the next
+// source-LM CE anchor. When g_videoAlign == "off" the actual fire time
+// equals the nominal grid time (byte-identical to baseline).
+static ns3::Time g_videoNextNominal = ns3::Seconds(0);
 
 static const uint32_t VIDEO_SEQ_BASE = 0x00000000u;
 static const uint32_t AUDIO_SEQ_BASE = 0x10000000u;
