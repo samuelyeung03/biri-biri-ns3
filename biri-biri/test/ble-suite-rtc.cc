@@ -538,7 +538,8 @@ static void PrintRtcResults(const std::string& label)
         double vp95 = PercentileMs(g_videoOwdSamples, 0.95);
         double vp99 = PercentileMs(g_videoOwdSamples, 0.99);
         std::cout << "  VIDEO  p50=" << vp50 << "ms p95=" << vp95
-                  << "ms p99=" << vp99 << "ms n=" << g_videoOwdSamples.size() << "\n";
+                  << "ms p99=" << vp99 << "ms n=" << g_videoOwdSamples.size()
+                  << " align=" << g_videoAlign << "\n";
         if (g_enableIdr)
             std::cout << "  IDR    sent=" << g_idrSent << " rx=" << g_idrRx
                       << " PDR=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0) << "%\n";
@@ -597,7 +598,8 @@ static void PrintRtcResults(const std::string& label)
               << " audio_pdr=" << (g_audioSeq > 0 ? 100.0*g_audioRx/g_audioSeq : 0.0)
               << " audio_owd_ms=" << (g_audioRx > 0 ? g_audioOwdSumUs/g_audioRx/1000.0 : 0.0)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
-              << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0) << "\n";
+              << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
+              << " videoAlign=" << g_videoAlign << "\n";
     std::cout << "===================\n";
 }
 
@@ -962,7 +964,8 @@ int main(int argc, char* argv[])
 
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
-              << " run=" << g_tcRun << " routing=" << routingArg << "\n";
+              << " run=" << g_tcRun << " routing=" << routingArg
+              << " videoAlign=" << g_videoAlign << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
