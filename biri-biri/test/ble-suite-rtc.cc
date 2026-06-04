@@ -115,6 +115,12 @@ static std::string g_audioAlign = "off";
 //         Instant CE lands at hop_index × S relative to the source anchor.
 static std::string g_cuap = "off";
 
+// CRAR (H-2026-06-05) flag: link-slot picker regime in SetupLinearChain.
+//   bipartite — default; slot = i % maxSlots (legacy AAS/AFCD/ARID baseline).
+//   random    — slot drawn uniform [0, maxSlots) per LM, modelling
+//               Zephyr/Nordic uncoordinated LM creation (Vol 6 Pt B §4.5).
+static std::string g_linkSlotPicker = "bipartite";
+
 // Tester seed plumbing (per master directive, option (b)): CommonSetup calls
 // RngSeedManager::SetRun(1) unconditionally so --RngRun is overwritten. We
 // expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
@@ -880,6 +886,8 @@ int main(int argc, char* argv[])
     cmd.AddValue("audioAlign","AAS audio source pacing: off | firstHop", g_audioAlign);
     cmd.AddValue("connUpdateAnchorPipeline",
                  "CUAP route-commit anchor pipelining: off | on", g_cuap);
+    cmd.AddValue("linkSlotPicker",
+                 "CRAR link-slot picker: bipartite | random", g_linkSlotPicker);
     cmd.AddValue("seed",     "Tester seed plumbing: applied via RngSeedManager::SetRun after per-TC CommonSetup.", g_seed);
     cmd.Parse(argc, argv);
 
@@ -896,6 +904,12 @@ int main(int argc, char* argv[])
         return 1;
     }
     s_ble.connUpdateAnchorPipeline = (g_cuap == "on");
+
+    if (g_linkSlotPicker != "bipartite" && g_linkSlotPicker != "random") {
+        std::cerr << "Unknown --linkSlotPicker='" << g_linkSlotPicker
+                  << "' (valid: bipartite | random)\n";
+        return 1;
+    }
 
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
