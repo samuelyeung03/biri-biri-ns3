@@ -557,7 +557,8 @@ static void PrintRtcResults(const std::string& label)
               << " audio_owd_ms=" << (g_audioRx > 0 ? g_audioOwdSumUs/g_audioRx/1000.0 : 0.0)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
               << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
-              << " cuap=" << g_cuap << "\n";
+              << " cuap=" << g_cuap
+              << " linkSlotPicker=" << g_linkSlotPicker << "\n";
     std::cout << "===================\n";
 }
 
@@ -933,7 +934,8 @@ int main(int argc, char* argv[])
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
-              << " cuap=" << g_cuap << "\n";
+              << " cuap=" << g_cuap
+              << " linkSlotPicker=" << g_linkSlotPicker << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
