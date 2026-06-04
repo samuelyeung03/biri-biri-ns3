@@ -1058,8 +1058,15 @@ int main(int argc, char* argv[])
     cmd.AddValue("routing",  "Routing (0-3)",             routingArg);
     cmd.AddValue("hops",     "Hop count for TC2",         g_tcHops);
     cmd.AddValue("audioAlign","AAS audio source pacing: off | firstHop", g_audioAlign);
+    cmd.AddValue("videoAlign","AVS video source pacing: off | firstHop", g_videoAlign);
     cmd.AddValue("seed",     "Tester seed plumbing: applied via RngSeedManager::SetRun after per-TC CommonSetup.", g_seed);
     cmd.Parse(argc, argv);
+
+    if (g_videoAlign != "off" && g_videoAlign != "firstHop") {
+        std::cerr << "Invalid --videoAlign='" << g_videoAlign
+                  << "' (valid: off | firstHop)\n";
+        return 1;
+    }
 
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
