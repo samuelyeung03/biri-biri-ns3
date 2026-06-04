@@ -393,11 +393,30 @@ static void SetupLinearChain(uint32_t nNodes, double dist_m, uint32_t ciUnits,
         s_nodes.Get(i)->GetObject<MobilityModel>()->SetPosition(
             Vector(i * dist_m, 0, 0));
 
-    Simulator::Schedule(MilliSeconds(200), [nNodes, ciUnits, maxSlots]() {
-        for (uint32_t i = 0; i + 1 < nNodes; ++i)
-            CreateLink(i, i + 1, ciUnits, s_bleDevices, s_ble, s_ctx,
-                       i % maxSlots, maxSlots);
-    });
+    Simulator::Schedule(MilliSeconds(200),
+        [nNodes, ciUnits, maxSlots, picker = g_linkSlotPicker]() {
+            // CRAR (H-2026-06-05): random arm draws slot uniform in
+            // [0, maxSlots) per LM; bipartite arm preserves legacy
+            // i % maxSlots (byte-identical to AAS/AFCD/ARID baseline).
+            Ptr<UniformRandomVariable> slotRng;
+            if (picker == "random") {
+                slotRng = CreateObject<UniformRandomVariable>();
+                slotRng->SetAttribute("Min", DoubleValue(0.0));
+                slotRng->SetAttribute("Max",
+                    DoubleValue(static_cast<double>(maxSlots)));
+            }
+            for (uint32_t i = 0; i + 1 < nNodes; ++i) {
+                uint32_t slot;
+                if (picker == "random") {
+                    uint32_t draw = static_cast<uint32_t>(slotRng->GetValue());
+                    slot = (draw >= maxSlots) ? (maxSlots - 1) : draw;
+                } else {
+                    slot = i % maxSlots;
+                }
+                CreateLink(i, i + 1, ciUnits, s_bleDevices, s_ble, s_ctx,
+                           slot, maxSlots);
+            }
+        });
 }
 
 static void SetupGrid3x3(uint32_t ciUnits, uint32_t maxSlots = 4)
