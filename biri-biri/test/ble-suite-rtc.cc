@@ -92,6 +92,13 @@ static uint32_t g_phyMode    = 2;
 static uint32_t g_tcCi       = 6;
 static bool     g_tcNoise    = true;
 static bool     g_tcBiribiri = false;
+static uint32_t g_tcPostRouteCi = 0;  // HWY-MODPORT: per-link post-route CI in
+                                       // 1.25 ms units. 0 = disabled (default,
+                                       // preserves byte-identity). When >0 AND
+                                       // g_tcBiribiri=true, the highway gate
+                                       // (CI-reduce TLV + CIS pipeline install)
+                                       // fires on the engine-side discovery
+                                       // commit.
 static uint32_t g_tcClm      = 0;
 static std::string g_tcRun   = "A";
 static double   g_tcDistance = 10.0;
@@ -335,6 +342,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ble.txWindowMs        = (g_phyMode == 2) ? 3.6 : 4.5;
     s_ble.maxConn           = 4;
     s_ble.biriBiri          = g_tcBiribiri;
+    s_ble.postRouteCiUnits  = g_tcPostRouteCi;
     s_ble.bgCiMult          = 0.0;
 
     s_sim.nNodes        = nNodes;
@@ -864,6 +872,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("ci",       "CI in 1.25ms units",        g_tcCi);
     cmd.AddValue("noise",    "Enable PHY noise",          g_tcNoise);
     cmd.AddValue("biribiri", "Enable pipeline path upgrade", g_tcBiribiri);
+    cmd.AddValue("postRouteCi", "HWY-MODPORT: per-link post-route CI in 1.25ms units (0=disabled). Highway fires only when biribiri=true AND postRouteCi>0.", g_tcPostRouteCi);
     cmd.AddValue("clm",      "CLM max flows",             g_tcClm);
     cmd.AddValue("run",      "Run variant A or B",        g_tcRun);
     cmd.AddValue("distance", "Node spacing (m)",          g_tcDistance);
