@@ -25,6 +25,7 @@
 #include <numeric>
 #include <algorithm>
 #include <unordered_map>
+#include <limits>
 
 using namespace ns3;
 
@@ -226,11 +227,23 @@ static void ResetRtcCounters()
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize,
-                            uint32_t /*seq*/, uint64_t owdUs, uint8_t /*hops*/)
+                            uint32_t seq, uint64_t owdUs, uint8_t /*hops*/)
 {
     if (pktSize == VIDEO_STRIPPED) {
         g_videoRx++; g_videoOwdSumUs += owdUs;
         g_videoOwdSamples.push_back(owdUs);
+        // FEC: per-frame native-arrival bookkeeping (used at print-time to
+        // compute parallel-min effective OWDs). Off-path leaves g_fecBuffer
+        // empty.
+        if (g_videoFec == "parityBurst") {
+            uint32_t frameIdx = seq & 0x0FFFFFFFu;
+            uint32_t pairK = frameIdx >> 1;
+            uint32_t sub   = frameIdx & 1u;
+            auto& st = g_fecBuffer[pairK];
+            if (sub == 0) { st.f0Seen = true; st.f0Owd = owdUs; }
+            else          { st.f1Seen = true; st.f1Owd = owdUs; }
+            g_fecVideoNativeRx++;
+        }
     }
     else if (pktSize == AUDIO_STRIPPED) {
         g_audioRx++; g_audioOwdSumUs += owdUs; g_audioOwdSumSqUs += owdUs * owdUs;
@@ -238,6 +251,18 @@ static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize,
     }
     else if (pktSize == CHAT_STRIPPED && g_enableChat) { g_chatRx++; }
     else if (pktSize == PING_STRIPPED) { g_pingRx++; g_pingOwdSumUs += owdUs; }
+    else if (pktSize == PARITY_STRIPPED) {
+        // FEC parity arrival. seq carries pairK with PARITY_SEQ_BASE prefix.
+        if (g_videoFec == "parityBurst") {
+            uint32_t pairK = seq & 0x0FFFFFFFu;
+            auto& st = g_fecBuffer[pairK];
+            st.parSeen = true;
+            st.parOwd  = owdUs;
+            g_fecParityRx++;
+        }
+        // When FEC is off, parity packets cannot arrive (none are emitted),
+        // so no else-branch needed; the size grain stays unique.
+    }
     if (g_enableIdr && pktSize == VIDEO_STRIPPED && g_idrRx < IDR_FRAGMENTS) g_idrRx++;
 }
 
@@ -613,6 +638,49 @@ static double PercentileMs(std::vector<uint64_t>& samples, double q)
     return samples[idx - 1] / 1000.0;
 }
 
+// FEC (H-2026-06-06): compute parallel-min effective OWD for each video
+// frame using whatever native + parity arrivals are recorded in
+// g_fecBuffer. Per pair k:
+//   - For F_{2k}: candidate_native = f0Owd if f0Seen else +inf;
+//                 candidate_recover = max(f1Owd, parOwd) if f1Seen && parSeen else +inf
+//                 effective = min(candidate_native, candidate_recover)
+//   - Symmetrically for F_{2k+1}.
+// Push effective_us into g_videoEffectiveOwdSamples ONLY when at least one
+// of the two candidates is finite (i.e., the frame was effectively delivered
+// either natively or via recovery). If both candidates are +inf, the frame
+// is lost — does not contribute a sample (matches video PDR semantics).
+// Tracks g_fecVideoRecoveredRx (frames where recovery beat or replaced
+// native).
+//
+// No-op when g_videoFec=="off" (g_fecBuffer is empty by design).
+static void FinalizeFec()
+{
+    if (g_videoFec != "parityBurst") return;
+    g_videoEffectiveOwdSamples.clear();
+    constexpr uint64_t INF = std::numeric_limits<uint64_t>::max();
+    for (auto& kv : g_fecBuffer) {
+        FecPairState& st = kv.second;
+        // F_{2k}
+        uint64_t natF0 = st.f0Seen ? st.f0Owd : INF;
+        uint64_t recF0 = (st.f1Seen && st.parSeen)
+                         ? std::max(st.f1Owd, st.parOwd) : INF;
+        if (natF0 != INF || recF0 != INF) {
+            uint64_t eff = std::min(natF0, recF0);
+            g_videoEffectiveOwdSamples.push_back(eff);
+            if (recF0 < natF0) g_fecVideoRecoveredRx++;
+        }
+        // F_{2k+1}
+        uint64_t natF1 = st.f1Seen ? st.f1Owd : INF;
+        uint64_t recF1 = (st.f0Seen && st.parSeen)
+                         ? std::max(st.f0Owd, st.parOwd) : INF;
+        if (natF1 != INF || recF1 != INF) {
+            uint64_t eff = std::min(natF1, recF1);
+            g_videoEffectiveOwdSamples.push_back(eff);
+            if (recF1 < natF1) g_fecVideoRecoveredRx++;
+        }
+    }
+}
+
 static void PrintRtcResults(const std::string& label)
 {
     double dataDurS = std::max(0.01, s_simTime - s_dataStartTime);
@@ -632,13 +700,25 @@ static void PrintRtcResults(const std::string& label)
         std::cout << "  VIDEO  tx=" << videoTx << " rx=" << g_videoRx
                   << " PDR=" << std::fixed << std::setprecision(1) << videoPdr << "%"
                   << " OWD=" << videoOwd << "ms bitrate=" << videoBr << "kbps\n";
-        // AAS: video p50/p95/p99 (samples sorted in place).
-        double vp50 = PercentileMs(g_videoOwdSamples, 0.50);
-        double vp95 = PercentileMs(g_videoOwdSamples, 0.95);
-        double vp99 = PercentileMs(g_videoOwdSamples, 0.99);
+        // Default percentile path: native-arrival samples (byte-identical to
+        // pre-FEC). When FEC is on, FinalizeFec() has populated
+        // g_videoEffectiveOwdSamples with parallel-min per-frame effective
+        // OWDs; the percentile printout uses that vector instead.
+        std::vector<uint64_t>* videoP = &g_videoOwdSamples;
+        if (g_videoFec == "parityBurst")
+            videoP = &g_videoEffectiveOwdSamples;
+        double vp50 = PercentileMs(*videoP, 0.50);
+        double vp95 = PercentileMs(*videoP, 0.95);
+        double vp99 = PercentileMs(*videoP, 0.99);
         std::cout << "  VIDEO  p50=" << vp50 << "ms p95=" << vp95
-                  << "ms p99=" << vp99 << "ms n=" << g_videoOwdSamples.size()
+                  << "ms p99=" << vp99 << "ms n=" << videoP->size()
                   << " align=" << g_videoAlign << "\n";
+        if (g_videoFec == "parityBurst") {
+            std::cout << "  VIDEO  fec=parityBurst parityTx=" << g_fecParityTx
+                      << " parityRx=" << g_fecParityRx
+                      << " nativeRx=" << g_fecVideoNativeRx
+                      << " recoveredRx=" << g_fecVideoRecoveredRx << "\n";
+        }
         if (g_enableIdr)
             std::cout << "  IDR    sent=" << g_idrSent << " rx=" << g_idrRx
                       << " PDR=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0) << "%\n";
@@ -1112,6 +1192,10 @@ int main(int argc, char* argv[])
     Simulator::Stop(Seconds(s_simTime + 0.5));
     Simulator::Run();
     Simulator::Destroy();
+
+    // FEC: compute parallel-min effective OWDs from g_fecBuffer before
+    // printing percentiles. No-op when g_videoFec=="off".
+    FinalizeFec();
 
     std::string label = "TC" + std::to_string(g_tcNum) + "_Run" + g_tcRun;
     PrintRtcResults(label);
