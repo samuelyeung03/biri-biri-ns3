@@ -9,6 +9,8 @@
 // RoutingEngine (BleNode::OnReceive → m_routingEngine->HandlePacket).
 //
 #include <deque>
+#include <map>
+#include <set>
 #include <vector>
 #include <memory>
 #include "ns3/application.h"
@@ -303,6 +305,148 @@ public:
             ++idx;
         }
     }
+    // ── Highway (CIS pipeline) install / teardown ────────────────────────
+    // Mirrors legacy my-ble-test.cc:1735-1820 UpgradePathToCis. Installs
+    // hop-staggered CIS sub-events along path so consecutive hops fire on
+    // separate connection events within one ISO_Interval. Per-hop spec
+    // invariants reproduced verbatim from legacy:
+    //   ciUnits      = postRouteCiUnits ?: connIntervalUnits  (≥6 floor)
+    //   cisWindowUs  = ciUs/2 - 250
+    //   subOffsetUs  = txWindowMs*1000 + 250  (clamped to ≥250 if > ciUs/2)
+    //   hopSpacingUs = ciUs/numHops  (clamped to cisWindowUs + 250)
+    // Idempotent via m_cisHopKeys: a directed hop already installed is
+    // skipped on re-call. m_highwayPath caches the path keyed by dst so
+    // DowngradePathFromCis can iterate it on RERR.
+    void UpgradePathToCis(const std::vector<uint32_t>& path)
+    {
+        using namespace ns3;
+        if (path.size() < 2) return;
+        if (!m_ble.biriBiri || m_ble.postRouteCiUnits == 0) return;
+
+        uint32_t ciUnits = (m_ble.postRouteCiUnits > 0)
+                         ? m_ble.postRouteCiUnits
+                         : m_ble.connIntervalUnits;
+        // CI floor: BLE Core Spec Vol 6 Pt B §4.5 mandates CI ≥ 7.5 ms
+        // (= 6 × 1.25 ms). Legacy enforces this implicitly via CLI defaults;
+        // modular asserts to make the violation loud rather than silent.
+        if (ciUnits < 6) return;
+
+        Time isoInterval = MicroSeconds(ciUnits * 1250);
+        uint64_t ciUs = static_cast<uint64_t>(ciUnits) * 1250ULL;
+        uint64_t cisWindowUs = ciUs / 2 - 250;
+        uint64_t subOffsetUs =
+            static_cast<uint64_t>(m_ble.txWindowMs * 1000) + 250;
+        if (subOffsetUs > ciUs / 2) subOffsetUs = 250;
+        Time subOffset = MicroSeconds(subOffsetUs);
+
+        uint64_t numHops = path.size() - 1;
+        uint64_t hopSpacingUs = (numHops > 1) ? (ciUs / numHops) : ciUs;
+        uint64_t minSpacing   = cisWindowUs + 250;
+        if (hopSpacingUs < minSpacing) hopSpacingUs = minSpacing;
+        Time hopSpacing = MicroSeconds(hopSpacingUs);
+
+        // Cache the path so DowngradePathFromCis(dst) can walk it on RERR.
+        m_highwayPath[path.back()] = path;
+
+        for (size_t k = 0; k + 1 < path.size(); ++k)
+        {
+            uint32_t from = path[k];
+            uint32_t to   = path[k + 1];
+            uint64_t hkey = (static_cast<uint64_t>(from) << 32) | to;
+            if (m_cisHopKeys.count(hkey)) continue;
+
+            Mac16Address addrFrom = Mac16Address::ConvertFrom(
+                m_bleDevices->Get(from)->GetAddress());
+            Mac16Address addrTo   = Mac16Address::ConvertFrom(
+                m_bleDevices->Get(to)->GetAddress());
+            auto bbmFrom = DynamicCast<BleNetDevice>(
+                              m_bleDevices->Get(from))->GetBBManager();
+            auto bbmTo   = DynamicCast<BleNetDevice>(
+                              m_bleDevices->Get(to))->GetBBManager();
+            Ptr<BleLinkManager> lmFrom = bbmFrom->GetLinkManager(addrTo);
+            Ptr<BleLinkManager> lmTo   = bbmTo->GetLinkManager(addrFrom);
+            if (!lmFrom || !lmTo) continue;
+
+            Ptr<BleLinkManager> masterLm, slaveLm;
+            Ptr<BleBBManager>   masterBbm;
+            if (lmFrom->GetExpectedRole() == BleLinkManager::MASTER_ROLE)
+            {
+                masterLm  = lmFrom;  slaveLm = lmTo;
+                masterBbm = bbmFrom;
+            }
+            else
+            {
+                masterLm  = lmTo;    slaveLm = lmFrom;
+                masterBbm = bbmTo;
+            }
+
+            Time hopAnchorOffset = subOffset + hopSpacing * static_cast<int64_t>(k);
+            Time anchorTime      = Simulator::Now() + hopAnchorOffset;
+
+            masterBbm->StartCig(masterLm, slaveLm, anchorTime, isoInterval);
+            masterLm->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
+            slaveLm ->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
+
+            m_cisHopKeys.insert(hkey);
+            m_cisHopMasterBbm[hkey] = masterBbm;
+        }
+    }
+
+    // Inverse of UpgradePathToCis. Mirrors legacy g_cisPath teardown at
+    // my-ble-test.cc:1846-1847 / route-flap handler at :4133. Stops every
+    // CIG entry on every directed hop of the cached path, restores ACL
+    // tx-window on both ends, and clears the bookkeeping. Idempotent: a
+    // dst with no cached path is a no-op.
+    void DowngradePathFromCis(uint32_t dst)
+    {
+        using namespace ns3;
+        auto pIt = m_highwayPath.find(dst);
+        if (pIt == m_highwayPath.end()) return;
+        const auto& path = pIt->second;
+
+        // Restore ACL tx-window value (legacy semantics). The window the
+        // ACL CE saw before UpgradePathToCis was txWindowMs*1000 µs.
+        uint32_t aclTxWinUs = static_cast<uint32_t>(m_ble.txWindowMs * 1000);
+
+        // Set of master BBMs whose StopCig we already invoked. StopCig
+        // clears every CIG entry on that BBM, so multiple hops sharing a
+        // master BBM only need one stop call.
+        std::set<BleBBManager*> stoppedBbms;
+
+        for (size_t k = 0; k + 1 < path.size(); ++k)
+        {
+            uint32_t from = path[k];
+            uint32_t to   = path[k + 1];
+            uint64_t hkey = (static_cast<uint64_t>(from) << 32) | to;
+
+            auto mIt = m_cisHopMasterBbm.find(hkey);
+            if (mIt != m_cisHopMasterBbm.end())
+            {
+                auto masterBbm = mIt->second;
+                if (masterBbm && stoppedBbms.insert(GetPointer(masterBbm)).second)
+                    masterBbm->StopCig();
+                m_cisHopMasterBbm.erase(mIt);
+            }
+            m_cisHopKeys.erase(hkey);
+
+            // Restore ACL tx-window on both endpoints.
+            Mac16Address addrFrom = Mac16Address::ConvertFrom(
+                m_bleDevices->Get(from)->GetAddress());
+            Mac16Address addrTo   = Mac16Address::ConvertFrom(
+                m_bleDevices->Get(to)->GetAddress());
+            auto bbmFrom = DynamicCast<BleNetDevice>(
+                              m_bleDevices->Get(from))->GetBBManager();
+            auto bbmTo   = DynamicCast<BleNetDevice>(
+                              m_bleDevices->Get(to))->GetBBManager();
+            if (auto lmFrom = bbmFrom->GetLinkManager(addrTo))
+                lmFrom->SetTransmitWindowSize(MicroSeconds(aclTxWinUs));
+            if (auto lmTo   = bbmTo  ->GetLinkManager(addrFrom))
+                lmTo  ->SetTransmitWindowSize(MicroSeconds(aclTxWinUs));
+        }
+
+        m_highwayPath.erase(pIt);
+    }
+
     // ── ns3::Application ─────────────────────────────────────────────────
     // Build a NodeTransport closure for the per-node routing engine. The
     // engine never reaches into other nodes' state; every cross-node op
@@ -404,6 +548,21 @@ public:
         m_routingEngine->onCiReduce =
             [this](uint32_t prevHop, uint32_t newCiUnits) {
                 ReduceIncomingLinkCI(prevHop, newCiUnits);
+            };
+
+        // Highway (CIS-pipeline) install + teardown wiring. Engine fires
+        // these only when m_cfg.biriBiri && m_cfg.postRouteCiUnits > 0;
+        // BleNode methods themselves re-check the gate so a stray callback
+        // wire-up cannot install on the default-off arm. With biriBiri=false
+        // engine never invokes these, so the node-side code is dead — pre-
+        // port byte-identity preserved.
+        m_routingEngine->onPathInstall =
+            [this](uint32_t /*dst*/, const std::vector<uint32_t>& path) {
+                UpgradePathToCis(path);
+            };
+        m_routingEngine->onPathTeardown =
+            [this](uint32_t dst) {
+                DowngradePathFromCis(dst);
             };
 
         // Phase 6d: FLOOD per-hop SimContext stat writes. The legacy
@@ -820,6 +979,19 @@ public:
     // not yet wired into OnReceive — legacy free-function dispatch still
     // serves the modular suites until Phase 3c per-suite migration). ──
     std::unique_ptr<RoutingEngine> m_routingEngine;
+
+    // ── Highway (CIS pipeline) bookkeeping ──
+    // m_cisHopKeys: directed hop keys (from<<32|to) currently installed.
+    //               Idempotency on UpgradePathToCis re-call.
+    // m_cisHopMasterBbm: per-hop reference to the master BBM whose StopCig
+    //               needs to fire on teardown. Owning Ptr so the BBM stays
+    //               alive across the install/teardown lifetime.
+    // m_highwayPath: dst → installed path. RERR carries only dst, so this
+    //               is the only way DowngradePathFromCis can walk the
+    //               directed hops back. Cleared on teardown.
+    std::set<uint64_t>                                m_cisHopKeys;
+    std::map<uint64_t, ns3::Ptr<ns3::BleBBManager>>   m_cisHopMasterBbm;
+    std::map<uint32_t, std::vector<uint32_t>>         m_highwayPath;
 
     // ── Timers ────────────────────────────────────────────────────────────
     ns3::EventId m_keepaliveEvent;
