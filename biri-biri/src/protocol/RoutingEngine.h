@@ -82,7 +82,11 @@ public:
     // Phase 4 added `hops` so the wiring layer can accumulate per-pkt
     // hop sums (legacy HandleAodvData wrote g_dstHopSum += hdr.GetHops()
     // at the dst-node hook; engine now exposes that here).
-    std::function<void(uint32_t pktSize, uint64_t owdUs, uint8_t hops)>
+    // FEC (H-2026-06-06) added `seq` so the test suite can demux
+    // per-stream / per-frame arrivals (e.g., parity pair-id for
+    // FEC=parityBurst). Engines pass hdr.GetSeq() / FloodHeader::GetSeq().
+    std::function<void(uint32_t pktSize, uint32_t seq, uint64_t owdUs,
+                       uint8_t hops)>
         onDelivery;
 
     // Fires by FLOOD-style engines on every non-origin relay receive,

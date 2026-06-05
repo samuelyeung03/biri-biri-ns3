@@ -60,7 +60,7 @@ static uint64_t s_latencySumUs = 0;
 // (s_engine, InitEngine, MakeEngineCallbacks dispatch removed in
 // Phase 3c.4 — replaced by the per-node engine owned by BleNode.)
 
-static void DeliveryHook(uint32_t nodeId, uint32_t, uint64_t owdUs, uint8_t)
+static void DeliveryHook(uint32_t nodeId, uint32_t, uint32_t, uint64_t owdUs, uint8_t)
 {
     if (nodeId == s_sim.dstNode) { s_delivered++; s_latencySumUs += owdUs; }
 }

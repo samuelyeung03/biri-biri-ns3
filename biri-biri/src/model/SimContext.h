@@ -52,8 +52,12 @@ struct SimContext
     // needing to peel headers again. Engine.onDelivery (which lacks
     // nodeId) wraps this with selfNodeId implicit; the wiring layer
     // re-injects nodeId here.
-    std::function<void(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
-                       uint8_t hops)>
+    // FEC (H-2026-06-06): `seq` added (the SDU sequence number stamped
+    // by the source) so the test suite can demux per-stream / per-frame
+    // arrivals (e.g., FEC pair-id = seq >> 1 for video parity-burst).
+    // Existing callers ignore the new parameter; backward compatible.
+    std::function<void(uint32_t nodeId, uint32_t pktSize, uint32_t seq,
+                       uint64_t owdUs, uint8_t hops)>
         perPktDeliveryHook;
 
     bool earlyStop = false;

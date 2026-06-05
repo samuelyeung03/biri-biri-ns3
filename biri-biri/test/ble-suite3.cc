@@ -71,7 +71,7 @@ static uint32_t s_flow2Dst = 2;
 // CLM max-flows knob lifts from the legacy InitEngine cfg.clmMax to
 // BleConfig::clmMax — set in main() before InstallBleNodes.)
 
-static void DeliveryHook(uint32_t nodeId, uint32_t, uint64_t owdUs, uint8_t)
+static void DeliveryHook(uint32_t nodeId, uint32_t, uint32_t, uint64_t owdUs, uint8_t)
 {
     if (nodeId == s_sim.dstNode) { s_flow1Delivered++; s_flow1LatencyUs += owdUs; }
     if (nodeId == s_flow2Dst) { s_flow2Delivered++; s_flow2LatencyUs += owdUs; }

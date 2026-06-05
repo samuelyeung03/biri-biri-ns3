@@ -509,7 +509,7 @@ void AodvNodeEngine::HandleData(Ptr<Packet> pkt)
             latencySumUs += owdUs;
             hopSum       += hdr.GetHops();
             deliveredCount++;
-            if (onDelivery) onDelivery(pkt->GetSize(), owdUs, hdr.GetHops());
+            if (onDelivery) onDelivery(pkt->GetSize(), hdr.GetSeq(), owdUs, hdr.GetHops());
         }
         return;
     }

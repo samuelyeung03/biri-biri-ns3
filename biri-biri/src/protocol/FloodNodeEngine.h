@@ -77,7 +77,7 @@ public:
             uint64_t nowUs   = ns3::Simulator::Now().GetMicroSeconds();
             uint64_t srcTxUs = hdr.GetSrcTxUs();
             if (srcTxUs > 0 && nowUs >= srcTxUs && onDelivery)
-                onDelivery(pkt->GetSize(), nowUs - srcTxUs, hdr.GetHops());
+                onDelivery(pkt->GetSize(), hdr.GetSeq(), nowUs - srcTxUs, hdr.GetHops());
             if (!m_cfg.dstRelay) return;
         }
 

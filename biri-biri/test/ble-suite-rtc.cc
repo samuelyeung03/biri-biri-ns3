@@ -160,8 +160,8 @@ static void ResetRtcCounters()
     g_videoNextNominal = ns3::Time(0);
 }
 
-static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
-                            uint8_t /*hops*/)
+static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize,
+                            uint32_t /*seq*/, uint64_t owdUs, uint8_t /*hops*/)
 {
     if (pktSize == VIDEO_STRIPPED) {
         g_videoRx++; g_videoOwdSumUs += owdUs;

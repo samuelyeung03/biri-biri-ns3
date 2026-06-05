@@ -75,7 +75,7 @@ static uint64_t s_flow2LatencyUs = 0;
 // removed in Phase 3c.6 — replaced by the per-node engine owned by
 // BleNode.)
 
-static void DeliveryHook(uint32_t nodeId, uint32_t, uint64_t owdUs, uint8_t)
+static void DeliveryHook(uint32_t nodeId, uint32_t, uint32_t, uint64_t owdUs, uint8_t)
 {
     if (nodeId == s_sim.dstNode) {
         s_flow1Delivered++;

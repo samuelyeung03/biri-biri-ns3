@@ -69,7 +69,7 @@ static uint32_t s_packetSize   = 200;
 // BleNode. CreditSourceTick now talks to the engine via
 // BleNode::GetInstance(src)->GetRoutingManager().)
 
-static void DeliveryHook(uint32_t nodeId, uint32_t, uint64_t owdUs, uint8_t)
+static void DeliveryHook(uint32_t nodeId, uint32_t, uint32_t, uint64_t owdUs, uint8_t)
 {
     if (nodeId == s_sim.dstNode) { s_delivered++; s_latencySumUs += owdUs; }
 }

@@ -87,7 +87,8 @@ static double   s_dataStartTime = 5.0;
 // chain. Filter on nodeId==s_sim.dstNode mirrors the legacy
 // AodvEngine.onDelivery's selfNodeId==dst guard.
 static void RoutingComparisonDeliveryHook(uint32_t nodeId, uint32_t /*pktSize*/,
-                                          uint64_t owdUs, uint8_t /*hops*/)
+                                          uint32_t /*seq*/, uint64_t owdUs,
+                                          uint8_t /*hops*/)
 {
     if (nodeId == s_sim.dstNode) {
         s_rcDeliveredCount++;

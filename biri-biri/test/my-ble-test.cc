@@ -3821,7 +3821,7 @@ main(int argc, char* argv[])
         // (signature change) or accept the loss (per-hop delay only
         // matters for the my-ble-test conclusion print, never fed back).
         g_engines[i]->onDelivery =
-            [i](uint32_t pktSize, uint64_t owdUs, uint8_t hops) {
+            [i](uint32_t pktSize, uint32_t /*seq*/, uint64_t owdUs, uint8_t hops) {
                 if (i != g_dstNode) return;
                 g_dstLatencySumUs += owdUs;
                 g_dstHopSum       += hops;

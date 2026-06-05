@@ -395,9 +395,10 @@ public:
                 NotifyRouteFound(m_sim.srcNode, dst, path);
             };
         m_routingEngine->onDelivery =
-            [this, nodeId](uint32_t pktSize, uint64_t owdUs, uint8_t hops) {
+            [this, nodeId](uint32_t pktSize, uint32_t seq, uint64_t owdUs,
+                           uint8_t hops) {
                 if (m_ctx && m_ctx->perPktDeliveryHook)
-                    m_ctx->perPktDeliveryHook(nodeId, pktSize, owdUs, hops);
+                    m_ctx->perPktDeliveryHook(nodeId, pktSize, seq, owdUs, hops);
             };
         m_routingEngine->onCiReduce =
             [this](uint32_t prevHop, uint32_t newCiUnits) {
