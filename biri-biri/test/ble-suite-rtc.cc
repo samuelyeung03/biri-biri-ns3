@@ -113,6 +113,17 @@ static std::string g_audioAlign = "off";
 //   firstHop  — schedule next VideoTick at (next source→relay1 CE anchor − Δ_safe).
 static std::string g_videoAlign = "off";
 
+// FEC (H-2026-06-06) flag: codec-layer FEC for the video stream.
+//   off          — baseline (byte-identical to AVS-only path; no parity).
+//   parityBurst  — emit one parity packet per pair of consecutive video
+//                  frames, scheduled +1 CI after the second frame to
+//                  decouple hop-1 source CE from F_{2k+1}'s CE
+//                  (mitigates AVS-collapse). Destination uses parallel-min
+//                  recovery: F_i's effective OWD =
+//                  min(t_orig, max(t_sibling, t_parity)) when sibling+parity
+//                  arrive before F_i's native arrival, else t_orig.
+static std::string g_videoFec = "off";
+
 // Tester seed plumbing (per master directive, option (b)): CommonSetup calls
 // RngSeedManager::SetRun(1) unconditionally so --RngRun is overwritten. We
 // expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
@@ -946,12 +957,18 @@ int main(int argc, char* argv[])
     cmd.AddValue("hops",     "Hop count for TC2",         g_tcHops);
     cmd.AddValue("audioAlign","AAS audio source pacing: off | firstHop", g_audioAlign);
     cmd.AddValue("videoAlign","AVS video source pacing: off | firstHop", g_videoAlign);
+    cmd.AddValue("videoFec",  "FEC for video: off | parityBurst", g_videoFec);
     cmd.AddValue("seed",     "Tester seed plumbing: applied via RngSeedManager::SetRun after per-TC CommonSetup.", g_seed);
     cmd.Parse(argc, argv);
 
     if (g_videoAlign != "off" && g_videoAlign != "firstHop") {
         std::cerr << "Invalid --videoAlign='" << g_videoAlign
                   << "' (valid: off | firstHop)\n";
+        return 1;
+    }
+    if (g_videoFec != "off" && g_videoFec != "parityBurst") {
+        std::cerr << "Invalid --videoFec='" << g_videoFec
+                  << "' (valid: off | parityBurst)\n";
         return 1;
     }
 
