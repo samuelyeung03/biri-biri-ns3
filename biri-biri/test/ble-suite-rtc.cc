@@ -24,6 +24,7 @@
 #include <iostream>
 #include <numeric>
 #include <algorithm>
+#include <unordered_map>
 
 using namespace ns3;
 
@@ -81,6 +82,44 @@ static uint32_t g_idrSent = 0;
 // AAS (H-2026-06-03) telemetry: raw OWD samples for percentile reporting.
 static std::vector<uint64_t> g_audioOwdSamples;
 static std::vector<uint64_t> g_videoOwdSamples;
+
+// FEC (H-2026-06-06) telemetry/state — see CLI doc above.
+//   g_videoEffectiveOwdSamples : per-frame effective OWD (parallel-min) used
+//                                by the percentile printout when FEC is on.
+//                                With g_videoFec=="off" this stays empty and
+//                                the existing g_videoOwdSamples path is used
+//                                unchanged (byte-identical).
+//   g_videoOrigArrivalUs       : per-frame native-arrival OWD (sparse map);
+//                                indexed by SDU-seq mod a small wrap to
+//                                match the source emit cadence. Empty when
+//                                FEC is off.
+//   g_fecBuffer                : per-pair recovery state.
+//   g_fecVideoNativeRx /        : diagnostic counters printed when FEC is
+//   g_fecVideoRecoveredRx /        on.
+//   g_fecParityRx
+//
+// All FEC state stays empty / zero when g_videoFec=="off".
+struct FecPairState {
+    bool     f0Seen   = false;
+    bool     f1Seen   = false;
+    bool     parSeen  = false;
+    uint64_t f0Owd    = 0;     // OWD of F_{2k} when seen
+    uint64_t f1Owd    = 0;     // OWD of F_{2k+1} when seen
+    uint64_t parOwd   = 0;     // OWD of P_k when seen
+    bool     f0Done   = false; // delivered (effective OWD already pushed)
+    bool     f1Done   = false;
+};
+static std::unordered_map<uint32_t, FecPairState> g_fecBuffer;
+static std::vector<uint64_t> g_videoEffectiveOwdSamples;
+static uint64_t g_fecVideoNativeRx     = 0;
+static uint64_t g_fecVideoRecoveredRx  = 0;
+static uint64_t g_fecParityRx          = 0;
+static uint64_t g_fecParityTx          = 0;
+
+// FEC parity SDU size. The "+1" payload byte distinguishes parity packets
+// from regular video at the receiver via size demux (existing convention
+// in this file: VIDEO_STRIPPED, AUDIO_STRIPPED, etc.).
+static const uint32_t PARITY_PKT_SZ  = VIDEO_PKT_SZ + 1;
 
 static uint32_t g_flow2Src2 = 0, g_flow2Dst2 = 0;
 static uint32_t g_flow2Seq2 = 0;
@@ -151,11 +190,18 @@ static const uint32_t VIDEO_SEQ_BASE = 0x00000000u;
 static const uint32_t AUDIO_SEQ_BASE = 0x10000000u;
 static const uint32_t CHAT_SEQ_BASE  = 0x20000000u;
 static const uint32_t PING_SEQ_BASE  = 0x30000000u;
+// FEC: parity SDU seq carries pair-id k (with PARITY_SEQ_BASE prefix) so
+// the receiver can recover pairK = (seq & 0x0FFFFFFFu) without ambiguity
+// against the video stream's seq.
+static const uint32_t PARITY_SEQ_BASE = 0x40000000u;
 
 static const uint32_t VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
 static const uint32_t AUDIO_STRIPPED = AUDIO_PKT_SZ + 7;
 static const uint32_t CHAT_STRIPPED  = CHAT_PKT_SZ  + 7;
 static const uint32_t PING_STRIPPED  = PING_PKT_SZ  + 7;
+// FEC: parity SDU stripped size at the dst-node hook. Receiver demuxes on
+// pktSize == PARITY_STRIPPED to classify a packet as parity vs source frame.
+static const uint32_t PARITY_STRIPPED = PARITY_PKT_SZ + 7;
 
 static void ResetRtcCounters()
 {
@@ -169,6 +215,14 @@ static void ResetRtcCounters()
     g_videoOwdSamples.clear();
     g_audioNextNominal = ns3::Time(0);
     g_videoNextNominal = ns3::Time(0);
+    // FEC: reset per-run state. Keeps the off-path byte-identical (these
+    // structures stay empty when g_videoFec=="off").
+    g_fecBuffer.clear();
+    g_videoEffectiveOwdSamples.clear();
+    g_fecVideoNativeRx    = 0;
+    g_fecVideoRecoveredRx = 0;
+    g_fecParityRx         = 0;
+    g_fecParityTx         = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize,
@@ -210,6 +264,23 @@ static void SendSdu(uint32_t src, uint32_t dst, uint32_t seq,
 {
     auto* node = BleNode::GetInstance(src);
     if (node) node->GetRoutingManager().SendData(src, dst, seq, pkt, srcTxUs);
+}
+
+// FEC: emit parity packet P_k = XOR(F_{2k}, F_{2k+1}) at the source. The
+// simulator does not actually XOR bytes (payload contents are random — the
+// arithmetic is at the metric/timing grain only), so the parity SDU is a
+// regular Packet of size PARITY_PKT_SZ tagged via PARITY_SEQ_BASE+pairK.
+// srcTxUs is set to NOW (the parity's emission time), not to either source
+// frame's emission — receiver-side OWD for the parity is anchored to its
+// own send time, matching the existing video metric pipeline.
+static void EmitVideoParity(uint32_t pairK)
+{
+    if (Simulator::Now().GetSeconds() >= s_simTime) return;
+    Ptr<Packet> pkt = Create<Packet>(PARITY_PKT_SZ + s_sim.gattOverhead);
+    uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
+    SendSdu(s_sim.srcNode, s_sim.dstNode,
+            PARITY_SEQ_BASE + pairK, pkt, nowUs);
+    g_fecParityTx++;
 }
 
 // ── Traffic tick functions ────────────────────────────────────────────────
@@ -273,6 +344,23 @@ static void VideoTick()
                   << " nominal_us=" << g_videoNextNominal.GetMicroSeconds()
                   << " chosen_us=" << nextFire.GetMicroSeconds()
                   << "\n";
+    }
+
+    // FEC (H-2026-06-06): on emission of an odd-indexed source frame
+    // F_{2k+1}, schedule the parity P_k for emission +1 CI later. The +1 CI
+    // delay decouples P_k's hop-1 source CE from F_{2k+1}'s CE (mitigates
+    // AVS-collapse): with AVS=on, the parity will be anchor-aligned to the
+    // *next* source-LM CE on its own VideoTick-equivalent path, restoring
+    // parallel-min independence at hop 1.
+    if (g_videoFec == "parityBurst") {
+        uint32_t justEmittedSeq = g_videoSeq - 1;
+        // Pair every two consecutive source frames: emit P_k on emission of
+        // F_{2k+1}. justEmittedSeq is odd at that moment.
+        if ((justEmittedSeq & 1u) == 1u) {
+            uint32_t pairK = justEmittedSeq >> 1;
+            Time ci = MicroSeconds(s_ble.connIntervalUnits * 1250u);
+            Simulator::Schedule(ci, &EmitVideoParity, pairK);
+        }
     }
 
     Time delay = nextFire - Simulator::Now();
