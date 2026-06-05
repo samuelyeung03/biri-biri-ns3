@@ -8,34 +8,40 @@
 ## Hypothesis identity
 
 - ID: `HWY-MODPORT`
-- Phase: **1 — design plan** (no source edits yet)
+- Phase: **2 — implementation complete; awaits Pass A**
 - Worktree: `/home/samuelyeung03/ns3/biri-biri-ns3-hwy`
 - Branch: `H-2026-06-05-HWY` off `research-baseline` (b521db0c2)
 - Architect brief: `/home/samuelyeung03/ns3/.claude/research/architect/reports/20260605T143747Z-HWY-MODPORT-round5.md`
+- Pass 0 review: `/home/samuelyeung03/ns3/.claude/research/spec-methodology-reviewer/reports/20260605T151318Z-HWY-MODPORT-pass0.md` (PASS)
 
 ## Current state
 
-- Worktree created and clean baseline build PASS (clang-18, 1600 targets).
-- API readiness audit complete (see audit section below).
-- Design plan written; awaits spec-methodology-reviewer Pass 0.
+- Phase 1 design plan PASSed Pass 0.
+- Phase 2 implementation: 4 commits on top of the AVS setup-import commit. All 3 gaps + inverse RERR hook landed; all builds clean.
+- Byte-identity at `--biribiri=false` on TC10 / TC26 / TC11 single-seed verified empty-diff after each gap commit and again at end.
+- `--biribiri=true --postRouteCi=6` smoke run on TC10/TC26 returns parseable `RTC_RESULT` lines (audio/video p50/p95/p99 finite).
+- Awaits Pass A (code-reviewer + spec-methodology-reviewer in parallel).
 
 ## Sequence of changes
 
 - [x] Phase 1 — worktree setup + baseline build
 - [x] Phase 1 — API readiness audit (`StartCig`, `BleConfig`, `AodvNodeEngine`, AOMDV path)
 - [x] Phase 1 — design plan written
-- [ ] Phase 1 — spec-methodology-reviewer Pass 0 (waiting)
-- [ ] Phase 2 step 0/9 — setup commit: import AAS impl + harness from AAS branch
-- [ ] Phase 2 step 1/9 — `BleConfig::postRouteCiUnits` propagation in `BleNode::CreateRoutingEngine`
-- [ ] Phase 2 step 2/9 — engine guard wording: ensure both `cfg.biriBiri` and `cfg.postRouteCiUnits` flow into `acfg`
-- [ ] Phase 2 step 3/9 — `AodvNodeEngine::SendCiReduce(uint32_t dst)` source-side TLV emitter
-- [ ] Phase 2 step 4/9 — call `SendCiReduce` from `HandleRrep` `discoveryCompleted` branch (covers AODV + AOMDV)
-- [ ] Phase 2 step 5/9 — `BleNode::UpgradePathToCis(path)` modular orchestrator (StartCig + window sizing + idempotency map)
-- [ ] Phase 2 step 6/9 — wire `onPathInstall(path)` callback path-side (engine → BleNode); fire from same `discoveryCompleted` site
-- [ ] Phase 2 step 7/9 — `BleNode::DowngradePathFromCis(path)` inverse on RERR; wire `onPathTeardown`
-- [ ] Phase 2 step 8/9 — build clean + byte-identity smoke run at `--biribiri=false` TC10 H=3 single seed
-- [ ] Phase 2 step 9/9 — non-zero-Δ smoke run at `--biribiri=true` TC10 H=3 single seed (verifies the wire actually fires; does NOT validate magnitude — that is tester+analyst's job)
-- [ ] Final — coding_plan.md update + memory.md update + turn report PASS
+- [x] Phase 1 — spec-methodology-reviewer Pass 0 (PASS)
+- [x] Phase 2 step 0 — setup commit cherry-picked from AVS `81ebd582c` → `3739118c0`
+- [x] Phase 2 step 1/4 — Gap 1: `BleConfig::postRouteCiUnits → AodvNodeEngine::Config::postRouteCiUnits` at `BleNode::CreateRoutingEngine` (commit `279462eae`)
+- [x] Phase 2 step 2/4 — Gap 2: `SendCiReduce` + `HandleRrep` highway hook (delayed-flush replaces immediate flush) + `HandleRerr` teardown firing (commit `3870c5a0f`)
+- [x] Phase 2 step 3/4 — Gap 3: `BleNode::UpgradePathToCis(path)` + `DowngradePathFromCis(dst)` + callback wiring; idempotency via `m_cisHopKeys` + cached `m_highwayPath` (commit `80de84540`)
+- [x] Phase 2 step 4/4 — harness: `--postRouteCi=N` CLI knob, default 0 (commit `3719e345d`)
+- [x] Inverse RERR hook — folded into Gap 2 (engine fires `onPathTeardown(dst)`) + Gap 3 (BleNode walks cached path → `StopCig` + restore TX-window)
+- [x] Build verified: `CXX=clang++-18 CC=clang-18 ./ns3 build` clean
+- [x] Byte-identity smoke (`--biribiri=false`): TC10/TC26/TC11 single-seed, diff empty
+- [x] `--biribiri=true --postRouteCi=6` smoke: TC10 + TC26 RTC_RESULT lines parse cleanly
+
+## Open questions
+
+(none — Pass-0 cleared all)
+
 
 ## Worktree setup result
 
