@@ -361,6 +361,7 @@ public:
             cfg.maxTtl            = m_sim.ttl;
             cfg.biriBiri          = m_ble.biriBiri;
             cfg.clmMax            = m_ble.clmMax;
+            cfg.postRouteCiUnits  = m_ble.postRouteCiUnits;
             cfg.mode              = static_cast<RoutingMode>(m_sim.routingMode);
             m_routingEngine = std::make_unique<AodvNodeEngine>(cfg);
             break;
@@ -377,6 +378,7 @@ public:
             acfg.maxTtl            = m_sim.ttl;
             acfg.biriBiri          = m_ble.biriBiri;
             acfg.clmMax            = m_ble.clmMax;
+            acfg.postRouteCiUnits  = m_ble.postRouteCiUnits;
             // Cluster's data substrate runs in AOMDV mode (matches the
             // legacy ClusterEngine.Send → s_engine.SendData wiring where
             // s_engine was initialised in AOMDV mode by routing_comparison.cc).
