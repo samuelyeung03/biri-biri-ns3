@@ -105,4 +105,24 @@ public:
     //   point in the path).
     std::function<void(uint32_t nodeId, uint64_t hopUs, uint8_t newHopCount)>
         onPerHop;
+
+    // Fires at the source when a route is committed AND the highway upgrade
+    // gate is satisfied (engine-side: m_cfg.biriBiri && m_cfg.postRouteCiUnits > 0).
+    // The wiring layer installs hop-staggered CIS sub-events along the path.
+    // path[0] is selfNodeId, path.back() is dst. Distinct from onRouteFound:
+    // onRouteFound fires unconditionally on every route commit; onPathInstall
+    // fires only when the highway is enabled AND the engine has taken the
+    // delayed-flush path — so the wiring layer's `UpgradePathToCis` body runs
+    // exactly once per upgraded route. Default-off: never fires when biriBiri
+    // is false or postRouteCiUnits is zero.
+    std::function<void(uint32_t dst, const std::vector<uint32_t>& path)>
+        onPathInstall;
+
+    // Fires when a route the engine previously fired onPathInstall on is
+    // invalidated (RERR). The wiring layer tears down the per-hop CIS state
+    // and restores ACL anchors. Default-off: never fires when biriBiri is
+    // false or postRouteCiUnits is zero. Mirrors legacy `g_cisPath` map
+    // teardown at my-ble-test.cc:1846-1847 / route-flap handling at :4133.
+    std::function<void(uint32_t dst)>
+        onPathTeardown;
 };

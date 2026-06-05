@@ -61,6 +61,12 @@ private:
     void SendRreq(uint32_t dst);
     void RreqRetry(uint32_t dst);
 
+    // Source-side CI-reduce TLV emitter. Mirrors legacy
+    // my-ble-test.cc:1453-1465 SendAodvCiReduce. Fires once per route-commit
+    // when m_cfg.biriBiri && m_cfg.postRouteCiUnits > 0 && self == src.
+    // Idempotent at the receiver side (UpdateLinkCI is set-not-add).
+    void SendCiReduce(uint32_t dst);
+
     void AodvSend (uint32_t dst, uint32_t seq,
                    ns3::Ptr<ns3::Packet> payload, uint32_t srcTxUs);
     void AomdvSend(uint32_t dst, uint32_t seq,
@@ -107,4 +113,11 @@ private:
     // Data-packet dedup cache (engine-local; replaces the per-node
     // seenInsert callback the legacy engine used).
     std::unordered_set<uint64_t> m_dataSeen;
+
+    // Highway: destinations for which we (as source) have fired
+    // onPathInstall and not yet fired onPathTeardown. Used by HandleRerr
+    // to know which destinations need a teardown on route invalidation,
+    // and by HandleRrep to suppress duplicate installs on a re-discovery.
+    // Default-empty when m_cfg.biriBiri is false (insertion is gated).
+    std::unordered_set<uint32_t> m_highwayInstalled;
 };

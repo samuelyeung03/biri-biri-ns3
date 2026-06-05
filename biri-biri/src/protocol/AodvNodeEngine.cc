@@ -439,12 +439,65 @@ void AodvNodeEngine::HandleRrep(Ptr<Packet> pkt)
         }
         if (discoveryCompleted)
         {
-            if (m_cfg.mode == RoutingMode::AOMDV) AomdvFlushPending(hdr.GetDst());
-            else                                  FlushPending(hdr.GetDst());
-            if (onRouteFound)
+            // Highway gate: when biribiri && postRouteCiUnits > 0, the
+            // legacy semantics (my-ble-test.cc:2095-2126) are:
+            //   1. Upgrade path to CIS (UpgradePathToCis) and send the
+            //      CI-reduce TLV (SendAodvCiReduce) BEFORE flushing
+            //      pending data, so the TLV reaches every relay before
+            //      data flows;
+            //   2. Delay the data flush by (hops+1)*CI seconds so the
+            //      CI shrink has propagated. Critically, this REPLACES
+            //      the immediate flush — legacy at :2110-2126 either
+            //      does the delayed flush (postRouteCiUnits>0 branch)
+            //      OR the immediate flush, never both.
+            const bool highwayGate =
+                m_cfg.biriBiri && m_cfg.postRouteCiUnits > 0;
+
+            if (highwayGate)
             {
+                // (1) Fire onPathInstall first so the wiring layer's
+                //     UpgradePathToCis runs while the route is still on
+                //     the table. Mirrors legacy :2095 ordering.
                 auto path = BuildPath(hdr.GetDst());
-                onRouteFound(hdr.GetDst(), path);
+                if (onPathInstall && path.size() >= 2)
+                {
+                    m_highwayInstalled.insert(hdr.GetDst());
+                    onPathInstall(hdr.GetDst(), path);
+                }
+                // (2) Fire onRouteFound for the wiring layer's
+                //     RoutingManager.NotifyRouteFound (legacy :2129-2133).
+                if (onRouteFound) onRouteFound(hdr.GetDst(), path);
+                // (3) Send the CI-reduce TLV down the path.
+                SendCiReduce(hdr.GetDst());
+                // (4) Schedule the delayed flush — DO NOT fire the
+                //     immediate flush. Mirrors legacy :2110-2126:
+                //     delayS = (hops+1) * ciUnits * 1.25e-3 seconds
+                //            = (hops+1) * ciUnits * 1250 microseconds.
+                uint32_t hops = static_cast<uint32_t>(path.size() > 1
+                                ? path.size() - 1 : 1);
+                Time delay = MicroSeconds(
+                    static_cast<uint64_t>(hops + 1u)
+                    * m_cfg.connIntervalUnits
+                    * 1250u);
+                uint32_t dst2 = hdr.GetDst();
+                if (m_cfg.mode == RoutingMode::AOMDV)
+                    Simulator::Schedule(delay,
+                        [this, dst2]() { AomdvFlushPending(dst2); });
+                else
+                    Simulator::Schedule(delay,
+                        [this, dst2]() { FlushPending(dst2); });
+            }
+            else
+            {
+                // Legacy default-off path: flush pending data
+                // immediately, then notify wiring layer.
+                if (m_cfg.mode == RoutingMode::AOMDV) AomdvFlushPending(hdr.GetDst());
+                else                                  FlushPending(hdr.GetDst());
+                if (onRouteFound)
+                {
+                    auto path = BuildPath(hdr.GetDst());
+                    onRouteFound(hdr.GetDst(), path);
+                }
             }
         }
         return;
@@ -482,6 +535,17 @@ void AodvNodeEngine::HandleRerr(Ptr<Packet> pkt)
     if (mIt != m_aomdvTable.end())
         for (auto& r : mIt->second) r.valid = false;
     m_aomdvPrimaryNextHop.erase(hdr.GetUnreachDst());
+
+    // Highway teardown: only fire when this node previously installed a
+    // highway to the unreachable destination (i.e., we are the original
+    // source that ran onPathInstall). Idempotent on repeated RERRs.
+    auto hIt = m_highwayInstalled.find(hdr.GetUnreachDst());
+    if (hIt != m_highwayInstalled.end())
+    {
+        m_highwayInstalled.erase(hIt);
+        if (m_cfg.biriBiri && m_cfg.postRouteCiUnits > 0 && onPathTeardown)
+            onPathTeardown(hdr.GetUnreachDst());
+    }
 }
 
 // ── HandleData ───────────────────────────────────────────────────────────
@@ -590,6 +654,26 @@ void AodvNodeEngine::HandleCiReduce(Ptr<Packet> pkt)
 
     hdr.SetNextHop(nextHop);
     hdr.SetPrevHop(m_tx.selfNodeId);
+    pkt->AddHeader(hdr);
+    m_tx.sendUnicast(nextHop, pkt);
+}
+
+// ── SendCiReduce (source-side highway TLV emitter) ──────────────────────
+// Mirrors legacy my-ble-test.cc:1453-1465 SendAodvCiReduce. Builds a
+// single AodvCiReduceHeader unicast addressed to the next hop along the
+// AODV-primary route to dst. Each forwarder shrinks its incoming-link CI
+// to m_cfg.postRouteCiUnits via HandleCiReduce → onCiReduce. Idempotent
+// at receiver (UpdateLinkCI is set-not-add).
+void AodvNodeEngine::SendCiReduce(uint32_t dst)
+{
+    if (m_cfg.postRouteCiUnits == 0) return;
+    auto it = m_aodvTable.find(dst);
+    if (it == m_aodvTable.end() || !it->second.valid) return;
+    uint32_t nextHop = it->second.nextHop;
+    if (!m_tx.isConnected(nextHop)) return;
+
+    AodvCiReduceHeader hdr(m_tx.selfNodeId, dst, nextHop, m_tx.selfNodeId);
+    Ptr<Packet> pkt = Create<Packet>();
     pkt->AddHeader(hdr);
     m_tx.sendUnicast(nextHop, pkt);
 }
