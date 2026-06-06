@@ -113,6 +113,15 @@ static std::string g_audioAlign = "off";
 //   firstHop  — schedule next VideoTick at (next source→relay1 CE anchor − Δ_safe).
 static std::string g_videoAlign = "off";
 
+// DEFER-RELAY (H-2026-06-06) flags: relay-side defer-gating policy.
+//   --deferRelay={off,on}  default off — when on, AodvNodeEngine relay-side
+//                          data forward defers m_tx.sendUnicast(nextHop, pkt)
+//                          to ≈ (next outbound CE-anchor toward nextHop −
+//                          deferPadUs). Default-off byte-identical.
+//   --deferPadUs=<int>     default 200 µs — safety pad ahead of the anchor.
+static std::string g_deferRelay = "off";
+static uint32_t    g_deferPadUs = 200;
+
 // Tester seed plumbing (per master directive, option (b)): CommonSetup calls
 // RngSeedManager::SetRun(1) unconditionally so --RngRun is overwritten. We
 // expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
@@ -409,6 +418,10 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ble.maxConn           = 4;
     s_ble.biriBiri          = g_tcBiribiri;
     s_ble.bgCiMult          = 0.0;
+    // DEFER-RELAY (H-2026-06-06): propagate CLI knobs into BleConfig so
+    // BleNode::CreateRoutingEngine can plumb them into AodvNodeEngine::Config.
+    s_ble.deferRelay        = (g_deferRelay == "on");
+    s_ble.deferPadUs        = g_deferPadUs;
 
     s_sim.nNodes        = nNodes;
     s_sim.simTime       = s_simTime;
@@ -946,12 +959,19 @@ int main(int argc, char* argv[])
     cmd.AddValue("hops",     "Hop count for TC2",         g_tcHops);
     cmd.AddValue("audioAlign","AAS audio source pacing: off | firstHop", g_audioAlign);
     cmd.AddValue("videoAlign","AVS video source pacing: off | firstHop", g_videoAlign);
+    cmd.AddValue("deferRelay","DEFER-RELAY relay-side defer gate: off | on", g_deferRelay);
+    cmd.AddValue("deferPadUs","DEFER-RELAY safety pad ahead of next CE-anchor (microseconds)", g_deferPadUs);
     cmd.AddValue("seed",     "Tester seed plumbing: applied via RngSeedManager::SetRun after per-TC CommonSetup.", g_seed);
     cmd.Parse(argc, argv);
 
     if (g_videoAlign != "off" && g_videoAlign != "firstHop") {
         std::cerr << "Invalid --videoAlign='" << g_videoAlign
                   << "' (valid: off | firstHop)\n";
+        return 1;
+    }
+    if (g_deferRelay != "off" && g_deferRelay != "on") {
+        std::cerr << "Invalid --deferRelay='" << g_deferRelay
+                  << "' (valid: off | on)\n";
         return 1;
     }
 

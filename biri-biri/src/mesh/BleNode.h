@@ -370,6 +370,9 @@ public:
             cfg.biriBiri          = m_ble.biriBiri;
             cfg.clmMax            = m_ble.clmMax;
             cfg.mode              = static_cast<RoutingMode>(m_sim.routingMode);
+            // DEFER-RELAY (H-2026-06-06): plumb knobs from BleConfig.
+            cfg.deferRelay        = m_ble.deferRelay;
+            cfg.deferPadUs        = m_ble.deferPadUs;
             m_routingEngine = std::make_unique<AodvNodeEngine>(cfg);
             break;
         }
@@ -385,6 +388,10 @@ public:
             acfg.maxTtl            = m_sim.ttl;
             acfg.biriBiri          = m_ble.biriBiri;
             acfg.clmMax            = m_ble.clmMax;
+            // DEFER-RELAY (H-2026-06-06): plumb knobs from BleConfig
+            // through the cluster's AOMDV substrate too.
+            acfg.deferRelay        = m_ble.deferRelay;
+            acfg.deferPadUs        = m_ble.deferPadUs;
             // Cluster's data substrate runs in AOMDV mode (matches the
             // legacy ClusterEngine.Send → s_engine.SendData wiring where
             // s_engine was initialised in AOMDV mode by routing_comparison.cc).
