@@ -16,7 +16,7 @@ hops at TC26 H=5 / CI=15 / 2M PHY / AAS+AVS-on baseline.
 
 - [x] **Phase 0** — worktree setup. `biri-biri-ns3-defer` created off `research-baseline`, AAS+AVS imported via setup commit `2ffc2abb7`, baseline build PASS (1600/1600 targets, clang-18, optimized).
 - [x] **Phase 1** — design plan (this file + reports/<UTC>-DEFER-RELAY-phase1.md).
-- [ ] **Phase 2** — implementation gated by spec-methodology-reviewer Pass 0 PASS.
+- [x] **Phase 2** — implementation. Commits `c5c826f86` … `b153edab5` (6 commits on top of `653fb6fef`). Build clean (clang-18, optimized). Byte-identity at `--deferRelay=off` verified empty for TC10/TC26/TC11 single-seed against pre-Phase-2 baseline. Smoke at `--deferRelay=on` confirms mechanism fires (TC10 1622/1622 deferred; TC26 7688/7688 deferred; no fallthroughs). Ready for code-reviewer + spec-methodology-reviewer Pass A.
 
 ## Worktree setup result
 
@@ -229,10 +229,18 @@ None. The architect brief and theoretician redacted prediction together specify 
 
 ## Sequence of changes (Phase 2, gated by Pass 0 PASS)
 
-- [ ] **Step 1/5**: Add `deferRelay` and `deferPadUs` fields to `BleConfig.h`. Build clean. `git commit -m "phase 2 step 1/5: DEFER — BleConfig knob"`.
-- [ ] **Step 2/5**: Extend `AodvNodeEngine::Config` with `deferRelay`, `deferPadUs`, `connIntervalUnits_for_deferCap`. Add `MaybeDeferUnicast` declaration in header. Build clean. `git commit -m "phase 2 step 2/5: DEFER — Config + helper decl"`.
-- [ ] **Step 3/5**: Implement `MaybeDeferUnicast` in `AodvNodeEngine.cc`; swap `:569` `m_tx.sendUnicast` → `MaybeDeferUnicast`. Build clean. `git commit -m "phase 2 step 3/5: DEFER — MaybeDeferUnicast + data-forward hook"`.
-- [ ] **Step 4/5**: Thread knobs from `m_ble` into engine `Config` in `BleNode::CreateRoutingEngine`. Build clean. `git commit -m "phase 2 step 4/5: DEFER — knob plumbing through BleNode"`.
-- [ ] **Step 5/5**: Add `--deferRelay` / `--deferPadUs` flags to `ble-suite-rtc.cc`; banner + `RTC_RESULT` line carry the flag; optional `DEFER_TRACE` instrumentation. Build clean. `git commit -m "phase 2 step 5/5: DEFER — CLI flag + telemetry"`.
-- [ ] **Smoke**: TC10 `--deferRelay=off` byte-identical to AAS+AVS-on baseline; TC10 `--deferRelay=on` clean run + plausible direction; TC26 `--deferRelay={off,on}` clean run, no segfault, raw samples present. `git commit -m "phase 2: smoke verified"` if any new artifacts.
-- [ ] PASS turn → `git status --porcelain` clean → return PASS verdict to master.
+- [x] **Step 1/5**: Add `deferRelay` and `deferPadUs` fields to `BleConfig.h`. Build clean. Commit `c5c826f86`. Byte-identity at `--deferRelay=off` for TC10/TC26/TC11 verified.
+- [x] **Step 2/5**: Extend `AodvNodeEngine::Config` with `deferRelay`, `deferPadUs`. Declare `MaybeDeferUnicast`. Build clean. Commit `3d496220f`.
+- [x] **Step 3/5**: Implement `MaybeDeferUnicast` with FIRST-statement default-off early return; full defer logic + three fail-safe gates (no-LM / past-target / 0.9×CI cap). Helper uncalled at this commit. Build clean. Commit `eeaa18685`. **DEVIATION FROM PHASE 1 PLAN**: instead of calling `BleNode::GetInstance(self)->GetNextOutboundCeAnchor(nextHop)` directly inside the engine (Phase 1 plan §"Hook point" line 62), the call routes through a new `NodeTransport::getNextOutboundCeAnchor` callback that the wiring layer (`BleNode::BuildEngineTransport`) populates with a closure delegating to `BleNode::GetNextOutboundCeAnchor`. Reason: including `BleNode.h` from `AodvNodeEngine.cc` pulls in `ns3::NetDeviceContainer` / `ns3::NodeContainer` types that the protocol TU does not currently see, breaking the build. Mechanism preserved verbatim (read-only delegation to the architect-named accessor); architectural boundary preserved (NodeTransport seam is the existing pattern, matching `peerNextHop`).
+- [x] **Step 4/5**: Hook `MaybeDeferUnicast` at the single data-forward call site in `AodvNodeEngine::HandleData` (replaced `m_tx.sendUnicast(nextHop, pkt)` with `MaybeDeferUnicast(nextHop, pkt)`). Build clean. Commit `06ab09649`. Byte-identity verified (default-off shorts to verbatim `sendUnicast`).
+- [x] **Step 5/5**: Add `--deferRelay={off,on}` / `--deferPadUs=<int>` CLI flags to `ble-suite-rtc.cc`. Validate values. Assign into `s_ble.deferRelay`/`s_ble.deferPadUs` in `CommonSetup`. Plumb `m_ble.{deferRelay,deferPadUs}` into `AodvNodeEngine::Config` in `BleNode::CreateRoutingEngine` (both AODV/AOMDV and CLUSTER substrate paths). Build clean. Commit `39a51c7be`. Byte-identity verified.
+- [x] **Step 6 (smoke counters)**: Add `AodvNodeEngine::DeferCounters` (total/deferred/fallthroughNoLm/fallthroughPast/fallthroughCap). Process-wide static. Counter writes STRICTLY inside the `deferRelay==true` branch so off-path remains side-effect-free (Pass-0 invariant preserved). `ble-suite-rtc.cc` resets counters per run and emits `DEFER_COUNT` line after RTC_RESULT when `--deferRelay=on`. Build clean. Commit `b153edab5`. Byte-identity verified.
+- [x] **Smoke at `--deferRelay=on`**:
+  - TC10 H=3 single-seed: build PASS; `RTC_RESULT` parses; `DEFER_COUNT total=1622 deferred=1622 fallthroughNoLm=0 fallthroughPast=0 fallthroughCap=0 deferPadUs=200`. 100% defer rate.
+  - TC26 H=5 single-seed: build PASS; `RTC_RESULT` parses; `DEFER_COUNT total=7688 deferred=7688 fallthroughNoLm=0 fallthroughPast=0 fallthroughCap=0 deferPadUs=200`. 100% defer rate.
+  - Raw p99 numbers reported in Phase 2 report; coder does NOT compare to baseline (data-analyst territory).
+- [x] **PASS turn** → `git status --porcelain` clean → PASS verdict to master.
+
+## Harness fix discovered during Phase 2
+
+The DEFER worktree was created via `git worktree add` from a bare clone; the `scratch/biri-biri` symlink that wires the biri-biri test targets into ns-3's CMake build is gitignored (per `scratch/.gitignore`) and so was not copied at worktree creation. Without it, `./ns3 build` produces zero biri-biri executables (no link errors — just silently skipped targets). Fix at the start of Phase 2: `cd scratch && ln -s ../biri-biri biri-biri && ../ns3 configure`. Documented in the Phase 2 report for the next worktree set-up procedure.
