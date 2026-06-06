@@ -15,6 +15,7 @@
 
 #include "../src/protocol/AodvRouting.h"
 #include "../src/protocol/FloodRouting.h"
+#include "../src/protocol/AodvNodeEngine.h"  // DEFER-RELAY smoke counters
 #include "../src/model/BleConfig.h"
 #include "../src/model/SimConfig.h"
 #include "../src/model/SimContext.h"
@@ -167,6 +168,8 @@ static void ResetRtcCounters()
     g_videoOwdSamples.clear();
     g_audioNextNominal = ns3::Time(0);
     g_videoNextNominal = ns3::Time(0);
+    // DEFER-RELAY (H-2026-06-06): clear smoke counters per run.
+    AodvNodeEngine::ResetDeferCounters();
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -613,6 +616,17 @@ static void PrintRtcResults(const std::string& label)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
               << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
               << " videoAlign=" << g_videoAlign << "\n";
+    // DEFER-RELAY (H-2026-06-06): smoke-confirm the mechanism fires.
+    // Gated on --deferRelay=on so default-off output stays byte-identical.
+    if (g_deferRelay == "on") {
+        const auto& dc = AodvNodeEngine::GetDeferCounters();
+        std::cout << "DEFER_COUNT total=" << dc.total
+                  << " deferred=" << dc.deferred
+                  << " fallthroughNoLm=" << dc.fallthroughNoLm
+                  << " fallthroughPast=" << dc.fallthroughPast
+                  << " fallthroughCap=" << dc.fallthroughCap
+                  << " deferPadUs=" << g_deferPadUs << "\n";
+    }
     std::cout << "===================\n";
 }
 

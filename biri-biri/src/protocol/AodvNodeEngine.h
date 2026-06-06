@@ -75,6 +75,24 @@ private:
     // target, or 0.9×CI overshoot cap.
     void MaybeDeferUnicast(uint32_t nextHop, ns3::Ptr<ns3::Packet> pkt);
 
+public:
+    // ── DEFER-RELAY smoke counters (process-wide) ───────────────────────
+    // Read by ble-suite-rtc.cc to confirm the mechanism fires and the
+    // fail-safe path distribution. Reset by ResetDeferCounters() at sim
+    // start. Public for test-harness visibility only. NOT incremented on
+    // the off path (m_cfg.deferRelay==false short-circuits before any
+    // counter touch) so the Pass-0 byte-identity invariant is preserved.
+    struct DeferCounters {
+        uint64_t total           = 0; // every entry to MaybeDeferUnicast with deferRelay==on
+        uint64_t fallthroughNoLm = 0; // no transport callback / Time(0)
+        uint64_t fallthroughPast = 0; // deferUs <= 0
+        uint64_t fallthroughCap  = 0; // deferUs > 0.9 × CI_us
+        uint64_t deferred        = 0; // Simulator::Schedule fired
+    };
+    static DeferCounters& GetDeferCounters();
+    static void ResetDeferCounters();
+private:
+
     // Routing primitives.
     void SendRreq(uint32_t dst);
     void RreqRetry(uint32_t dst);

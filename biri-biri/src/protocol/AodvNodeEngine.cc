@@ -598,7 +598,15 @@ void AodvNodeEngine::HandleData(Ptr<Packet> pkt)
 // fires. The accessor is read-only and never mutates anchor placement.
 void AodvNodeEngine::MaybeDeferUnicast(uint32_t nextHop, Ptr<Packet> pkt)
 {
+    // Pass-0 byte-identity invariant: when m_cfg.deferRelay==false the
+    // FIRST statement in the function body is m_tx.sendUnicast(nextHop,
+    // pkt); return — no observable side effects on the off path. All
+    // counter writes live inside the deferRelay==true branch below so
+    // they do NOT execute under the default flag.
     if (!m_cfg.deferRelay) { m_tx.sendUnicast(nextHop, pkt); return; }
+
+    auto& dc = GetDeferCounters();
+    dc.total++;
 
     // The wiring layer (BleNode::BuildEngineTransport) provides
     // getNextOutboundCeAnchor as a thin closure over
@@ -606,10 +614,12 @@ void AodvNodeEngine::MaybeDeferUnicast(uint32_t nextHop, Ptr<Packet> pkt)
     // BleLinkManager::GetNextCeAnchor). Read-only; returns Time(0) when
     // no LM exists toward nextHop or no CE is pending.
     if (!m_tx.getNextOutboundCeAnchor) {
+        dc.fallthroughNoLm++;
         m_tx.sendUnicast(nextHop, pkt); return;
     }
     Time anchor = m_tx.getNextOutboundCeAnchor(nextHop);
-    if (anchor == Time(0)) { m_tx.sendUnicast(nextHop, pkt); return; }
+    if (anchor == Time(0)) { dc.fallthroughNoLm++;
+                             m_tx.sendUnicast(nextHop, pkt); return; }
 
     Time now = Simulator::Now();
     int64_t deferUs =
@@ -620,7 +630,8 @@ void AodvNodeEngine::MaybeDeferUnicast(uint32_t nextHop, Ptr<Packet> pkt)
     // Fail-safe gate (ii): defer target already past — ride the next CE
     // without waiting (uniform[S, CI] tail at baseline, but cannot
     // overshoot to anchor+1).
-    if (deferUs <= 0) { m_tx.sendUnicast(nextHop, pkt); return; }
+    if (deferUs <= 0) { dc.fallthroughPast++;
+                        m_tx.sendUnicast(nextHop, pkt); return; }
 
     // Fail-safe gate (iii): overshoot cap at 0.9 × CI. CI is in 1.25 ms
     // units; ×1250 → µs. Signed comparison; the gate-(ii) negative case
@@ -629,17 +640,30 @@ void AodvNodeEngine::MaybeDeferUnicast(uint32_t nextHop, Ptr<Packet> pkt)
     int64_t capUs =
         static_cast<int64_t>(m_cfg.connIntervalUnits) * 1250;
     capUs = (capUs * 9) / 10;
-    if (deferUs > capUs) { m_tx.sendUnicast(nextHop, pkt); return; }
+    if (deferUs > capUs) { dc.fallthroughCap++;
+                           m_tx.sendUnicast(nextHop, pkt); return; }
 
     // Defer the unicast. Capture `m_tx`, `nextHop`, `pkt` by value so a
     // mid-defer route invalidation does not leave a dangling reference;
     // sendUnicast's existing failure path handles the case where the
     // route is no longer connected at fire time (baseline behavior).
+    dc.deferred++;
     NodeTransport txCopy = m_tx;
     Simulator::Schedule(MicroSeconds(deferUs),
         [txCopy, nextHop, pkt]() {
             txCopy.sendUnicast(nextHop, pkt);
         });
+}
+
+AodvNodeEngine::DeferCounters& AodvNodeEngine::GetDeferCounters()
+{
+    static AodvNodeEngine::DeferCounters s_dc;
+    return s_dc;
+}
+
+void AodvNodeEngine::ResetDeferCounters()
+{
+    GetDeferCounters() = AodvNodeEngine::DeferCounters{};
 }
 
 // ── HandleCiReduce ──────────────────────────────────────────────────────
