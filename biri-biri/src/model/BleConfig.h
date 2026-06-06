@@ -61,4 +61,19 @@ struct BleConfig
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.
     uint32_t clmMax                = 0;
+
+    // ── DEFER-RELAY (H-2026-06-06) ──────────────────────────────────────
+    // Anchor-aware deferred relay forwarding. When true, AodvNodeEngine
+    // relay-side data forward defers `m_tx.sendUnicast(nextHop, pkt)`
+    // until ≈ (next outbound CE-anchor toward nextHop − deferPadUs).
+    // Default false preserves byte-identical legacy behavior.
+    // Composes with AAS+AVS (source-side pacing) at the AAS+AVS-on chain
+    // regime; not combined with HWY.
+    bool     deferRelay            = false;
+
+    // DEFER-RELAY safety pad (microseconds): how far ahead of the next
+    // CE-anchor the deferred sendUnicast should fire. 200 µs mirrors
+    // AUDIO_ALIGN_SAFE / VIDEO_ALIGN_SAFE precedent. Read by
+    // AodvNodeEngine::MaybeDeferUnicast when deferRelay==true.
+    uint32_t deferPadUs            = 200;
 };
