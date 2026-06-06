@@ -28,6 +28,14 @@ public:
         bool     superframe        = false;
         bool     debugVerbose      = false;
         RoutingMode mode           = RoutingMode::AODV;
+
+        // ── DEFER-RELAY (H-2026-06-06) ──────────────────────────────
+        // When true, HandleData's relay-side data forward defers
+        // m_tx.sendUnicast(nextHop, pkt) to ≈ (next outbound CE-anchor
+        // toward nextHop − deferPadUs). Plumbed from BleConfig via
+        // BleNode::CreateRoutingEngine.
+        bool     deferRelay        = false;
+        uint32_t deferPadUs        = 200;
     };
 
     explicit AodvNodeEngine(Config cfg) : m_cfg(cfg) {}
@@ -56,6 +64,16 @@ private:
     void HandleRerr(ns3::Ptr<ns3::Packet> pkt);
     void HandleData(ns3::Ptr<ns3::Packet> pkt);
     void HandleCiReduce(ns3::Ptr<ns3::Packet> pkt);
+
+    // ── DEFER-RELAY (H-2026-06-06) ──────────────────────────────────────
+    // Relay-side data-forward gate. When m_cfg.deferRelay==false (default),
+    // first statement is m_tx.sendUnicast(nextHop, pkt); return — byte-
+    // identical to legacy. When true, queries the relay's outbound LM
+    // toward nextHop for its next CE-anchor and Simulator::Schedules the
+    // unicast to fire ≈ deferPadUs before the anchor. Three fail-safe
+    // gates fall through to immediate sendUnicast: no pending CE, past
+    // target, or 0.9×CI overshoot cap.
+    void MaybeDeferUnicast(uint32_t nextHop, ns3::Ptr<ns3::Packet> pkt);
 
     // Routing primitives.
     void SendRreq(uint32_t dst);
