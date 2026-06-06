@@ -567,7 +567,12 @@ void AodvNodeEngine::HandleData(Ptr<Packet> pkt)
     hdr.SetLastTxUs(static_cast<uint32_t>(Simulator::Now().GetMicroSeconds()));
     pkt->AddHeader(hdr);
     if (softExp) SendRreq(hdr.GetDst());
-    m_tx.sendUnicast(nextHop, pkt);
+    // DEFER-RELAY (H-2026-06-06): single-site hook. With deferRelay==false
+    // (default), MaybeDeferUnicast's FIRST statement calls
+    // m_tx.sendUnicast(nextHop, pkt); return — control flow + timing
+    // byte-identical to today. Other sendUnicast call sites in this file
+    // (RREQ/RREP/RERR/CI-reduce) are control plane and stay direct.
+    MaybeDeferUnicast(nextHop, pkt);
 }
 
 // ── MaybeDeferUnicast ────────────────────────────────────────────────────
