@@ -4,6 +4,7 @@
 #include "FloodNodeEngine.h"  // NOLINT(misc-include-cleaner)
 #include "DsrNodeEngine.h"    // NOLINT(misc-include-cleaner)
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 
 using namespace ns3;
@@ -567,6 +568,73 @@ void AodvNodeEngine::HandleData(Ptr<Packet> pkt)
     pkt->AddHeader(hdr);
     if (softExp) SendRreq(hdr.GetDst());
     m_tx.sendUnicast(nextHop, pkt);
+}
+
+// ── MaybeDeferUnicast ────────────────────────────────────────────────────
+// DEFER-RELAY (H-2026-06-06): relay-side data-forward gate.
+//
+// Default-off byte-identity: the FIRST statement in the function body when
+// m_cfg.deferRelay==false is m_tx.sendUnicast(nextHop, pkt); return; — no
+// observable side effect, identical control flow and timing to a direct
+// m_tx.sendUnicast call. This is the spec-methodology Pass 0 gating
+// invariant.
+//
+// When deferRelay==true: query the relay's outbound LM toward nextHop for
+// its next CE-anchor via BleNode::GetInstance(self)->GetNextOutboundCeAnchor(nextHop)
+// and Simulator::Schedule the unicast to fire deferPadUs before that
+// anchor. Three fail-safe gates fall through to immediate sendUnicast:
+//   (i)   no pending CE on the LM (anchor == 0),
+//   (ii)  defer target is at or before now (signed delay <= 0),
+//   (iii) defer delay > 0.9 × CI_us (overshoot cap; bounds worst case at
+//         the baseline uniform[S, CI]).
+// Spec invariants preserved: defer is upstream of LM Enqueue; CE budget,
+// MD bit semantics, T_IFS, per-connection anchor independence, and L2CAP
+// CID semantics all run unchanged once the deferred sendUnicast finally
+// fires. The accessor is read-only and never mutates anchor placement.
+void AodvNodeEngine::MaybeDeferUnicast(uint32_t nextHop, Ptr<Packet> pkt)
+{
+    if (!m_cfg.deferRelay) { m_tx.sendUnicast(nextHop, pkt); return; }
+
+    // The wiring layer (BleNode::BuildEngineTransport) provides
+    // getNextOutboundCeAnchor as a thin closure over
+    // BleNode::GetNextOutboundCeAnchor (which delegates to per-LM
+    // BleLinkManager::GetNextCeAnchor). Read-only; returns Time(0) when
+    // no LM exists toward nextHop or no CE is pending.
+    if (!m_tx.getNextOutboundCeAnchor) {
+        m_tx.sendUnicast(nextHop, pkt); return;
+    }
+    Time anchor = m_tx.getNextOutboundCeAnchor(nextHop);
+    if (anchor == Time(0)) { m_tx.sendUnicast(nextHop, pkt); return; }
+
+    Time now = Simulator::Now();
+    int64_t deferUs =
+        anchor.GetMicroSeconds()
+      - static_cast<int64_t>(m_cfg.deferPadUs)
+      - now.GetMicroSeconds();
+
+    // Fail-safe gate (ii): defer target already past — ride the next CE
+    // without waiting (uniform[S, CI] tail at baseline, but cannot
+    // overshoot to anchor+1).
+    if (deferUs <= 0) { m_tx.sendUnicast(nextHop, pkt); return; }
+
+    // Fail-safe gate (iii): overshoot cap at 0.9 × CI. CI is in 1.25 ms
+    // units; ×1250 → µs. Signed comparison; the gate-(ii) negative case
+    // already short-circuited above (defensive: cap is checked on a
+    // strictly-positive value).
+    int64_t capUs =
+        static_cast<int64_t>(m_cfg.connIntervalUnits) * 1250;
+    capUs = (capUs * 9) / 10;
+    if (deferUs > capUs) { m_tx.sendUnicast(nextHop, pkt); return; }
+
+    // Defer the unicast. Capture `m_tx`, `nextHop`, `pkt` by value so a
+    // mid-defer route invalidation does not leave a dangling reference;
+    // sendUnicast's existing failure path handles the case where the
+    // route is no longer connected at fire time (baseline behavior).
+    NodeTransport txCopy = m_tx;
+    Simulator::Schedule(MicroSeconds(deferUs),
+        [txCopy, nextHop, pkt]() {
+            txCopy.sendUnicast(nextHop, pkt);
+        });
 }
 
 // ── HandleCiReduce ──────────────────────────────────────────────────────

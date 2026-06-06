@@ -337,6 +337,14 @@ public:
             if (!peer || !peer->m_routingEngine) return UINT32_MAX;
             return peer->m_routingEngine->GetNextHop(dst);
         };
+        // DEFER-RELAY (H-2026-06-06): expose the relay's outbound LM
+        // next CE-anchor toward `toPeerNodeId` to AodvNodeEngine::
+        // MaybeDeferUnicast. Read-only delegation to the existing
+        // BleNode::GetNextOutboundCeAnchor accessor (added by AAS).
+        tx.getNextOutboundCeAnchor =
+            [this](uint32_t toPeerNodeId) -> ns3::Time {
+                return GetNextOutboundCeAnchor(toPeerNodeId);
+            };
         return tx;
     }
 

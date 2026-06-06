@@ -3,6 +3,7 @@
 #include <functional>
 #include <vector>
 #include "ns3/packet.h"
+#include "ns3/nstime.h"
 
 // Per-node transport seam for routing engines.
 //
@@ -33,6 +34,15 @@ struct NodeTransport
     // dst. Used by AODV BuildPath to walk the discovered route. Returns
     // UINT32_MAX when the peer has no route.
     std::function<uint32_t(uint32_t peerId, uint32_t dst)> peerNextHop;
+
+    // Optional: read the next outbound CE-anchor (absolute simulation
+    // time) on this node's LM toward `toPeerNodeId`. Returns Time(0)
+    // when no LM exists toward that peer or no CE is pending. The
+    // wiring layer (BleNode) wires this to BleNode::GetNextOutboundCeAnchor.
+    // Used by AodvNodeEngine::MaybeDeferUnicast (DEFER-RELAY,
+    // H-2026-06-06) when m_cfg.deferRelay==true. Read-only — never
+    // mutates LL/BBM/LM bookkeeping.
+    std::function<ns3::Time(uint32_t toPeerNodeId)> getNextOutboundCeAnchor;
 };
 
 // Abstract per-node routing engine. One instance per simulated node;
