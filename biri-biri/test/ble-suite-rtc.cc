@@ -58,14 +58,19 @@ static SimConfig           s_sim;
 // Phase 3c — replaced by the per-node engine owned by BleNode.)
 
 // ── Stream constants ─────────────────────────────────────────────────────
-static const uint32_t VIDEO_PKT_SZ  = 460;
-static const uint32_t AUDIO_PKT_SZ  = 90;
+// Round-9 regime-setup (2026-06-07): VIDEO_PKT_SZ / AUDIO_PKT_SZ /
+// VIDEO_INTERVAL / AUDIO_INTERVAL dropped `const` so the post-CLI-parse
+// block in main() can override them when --videoKbps / --audioKbps > 0.
+// Legacy defaults (videoKbps=0, audioKbps=0) leave them at the byte-identical
+// values 460 B / 100 ms (video) and 90 B / 20 ms (audio).
+static uint32_t VIDEO_PKT_SZ  = 460;
+static uint32_t AUDIO_PKT_SZ  = 90;
 static const uint32_t CHAT_PKT_SZ   = 200;
 static const uint32_t PING_PKT_SZ   = 8;
 static const uint32_t IDR_FRAGMENTS = 48;
 
-static const Time VIDEO_INTERVAL = MilliSeconds(100);
-static const Time AUDIO_INTERVAL = MilliSeconds(20);
+static Time VIDEO_INTERVAL = MilliSeconds(100);
+static Time AUDIO_INTERVAL = MilliSeconds(20);
 static const Time CHAT_INTERVAL  = MilliSeconds(500);
 static const Time PING_INTERVAL  = MilliSeconds(1000);
 
@@ -125,6 +130,21 @@ static std::string g_videoAlign = "off";
 // expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
 // per-TC setup has run, before Simulator::Run().
 static uint32_t g_seed = 1;
+
+// Round-9 regime-setup (2026-06-07): user-tunable codec rates and peer cap
+// for TC25/TC27. Defaults (=0) preserve byte-identical legacy behavior:
+//   --videoKbps=0  → keep VIDEO_PKT_SZ=460 / VIDEO_INTERVAL=100ms (= 36.8 kbps).
+//   --audioKbps=0  → keep AUDIO_PKT_SZ=90 / AUDIO_INTERVAL=20ms (= 36.0 kbps).
+//   --maxPeers=0   → keep each TC's hardcoded peer cap
+//                    (TC25=5, TC27=4; chain TCs unaffected).
+// When --videoKbps>0, main() overrides VIDEO_PKT_SZ to ceil(videoKbps×125÷fps)
+// at fps=30 (frame interval = 33.333ms) so 300 kbps → 1250 B/frame.
+// When --audioKbps>0, main() overrides AUDIO_PKT_SZ at the legacy 50 fps
+// (interval=20ms) so 80 kbps → 200 B/frame.
+// When --maxPeers>0, TC25/TC27 use that value instead of their hardcoded cap.
+static uint32_t g_videoKbps = 0;
+static uint32_t g_audioKbps = 0;
+static uint32_t g_maxPeers  = 0;
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
@@ -148,8 +168,11 @@ static const uint32_t AUDIO_SEQ_BASE = 0x10000000u;
 static const uint32_t CHAT_SEQ_BASE  = 0x20000000u;
 static const uint32_t PING_SEQ_BASE  = 0x30000000u;
 
-static const uint32_t VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
-static const uint32_t AUDIO_STRIPPED = AUDIO_PKT_SZ + 7;
+// Round-9 regime-setup (2026-06-07): VIDEO_STRIPPED / AUDIO_STRIPPED dropped
+// `const` so they can be recomputed in main() after --videoKbps / --audioKbps
+// override VIDEO_PKT_SZ / AUDIO_PKT_SZ. Legacy defaults preserve 467 / 97.
+static uint32_t VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+static uint32_t AUDIO_STRIPPED = AUDIO_PKT_SZ + 7;
 static const uint32_t CHAT_STRIPPED  = CHAT_PKT_SZ  + 7;
 static const uint32_t PING_STRIPPED  = PING_PKT_SZ  + 7;
 
@@ -413,7 +436,13 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ble.connIntervalUnits = g_tcCi;
     s_ble.noLoss            = !g_tcNoise;
     s_ble.txWindowMs        = (g_phyMode == 2) ? 3.6 : 4.5;
-    s_ble.maxConn           = 4;
+    // Round-9 regime-setup (2026-06-07): maxConn tracks --maxPeers when set.
+    // Default 0 leaves the legacy hardcoded 4. m_ble.maxConn is read by
+    // GattClientManager.TryConnect's peer-cap check and by
+    // RescheduleAllNonPathLinks' slot-step calc, so it must match the
+    // per-TC link-creation loop's local maxPeers (TC25/TC27) for the
+    // non-path scheduler to land slots at the same step.
+    s_ble.maxConn           = (g_maxPeers > 0) ? g_maxPeers : 4u;
     s_ble.biriBiri          = g_tcBiribiri;
     s_ble.postRouteCiUnits  = g_tcPostRouteCi;
     s_ble.bgCiMult          = 0.0;
@@ -450,11 +479,22 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     mh.Install(s_nodes);
 
     Config::SetDefault("ns3::BlePhy::EnableErrorModel", BooleanValue(g_tcNoise));
+    // Round-9 regime-setup (2026-06-07): MTU sized for the largest stream
+    // payload + AODV header overhead + safety. Legacy default (=600) is
+    // preserved unless --videoKbps overrides VIDEO_PKT_SZ above the legacy
+    // 460 B. PacketSocket::SendTo rejects packets above device MTU
+    // (packet-socket.cc:322); the BB manager will then fragment per-PDU.
+    //   appNeed = max(VIDEO_PKT_SZ + gattOverhead, AUDIO_PKT_SZ + gattOverhead,
+    //                 CHAT_PKT_SZ + gattOverhead) + AODV-data-hdr-slack(64)
+    uint32_t mtu = 600u;
+    uint32_t need = std::max({VIDEO_PKT_SZ, AUDIO_PKT_SZ, CHAT_PKT_SZ})
+                  + s_sim.gattOverhead + 64u;
+    if (need > mtu) mtu = need;
     Config::SetDefault("ns3::BleNetDevice::Mtu", UintegerValue(543));
     BleHelper bleHelper;
     s_bleDevices = bleHelper.Install(s_nodes);
     for (uint32_t i = 0; i < nNodes; ++i)
-        DynamicCast<BleNetDevice>(s_bleDevices.Get(i))->SetMtu(600);
+        DynamicCast<BleNetDevice>(s_bleDevices.Get(i))->SetMtu(mtu);
     PacketSocketHelper packetSocket;
     packetSocket.Install(s_nodes);
 
@@ -841,7 +881,7 @@ static void SetupTC25() {
     for (uint32_t i = 0; i < nNodes; ++i)
         s_nodes.Get(i)->GetObject<MobilityModel>()->SetPosition(
             Vector(rng->GetValue(), rng->GetValue(), 0));
-    const uint32_t maxPeers = 5;
+    const uint32_t maxPeers = (g_maxPeers > 0) ? g_maxPeers : 5;
     Simulator::Schedule(MilliSeconds(200), [nNodes, maxPeers]() {
         const uint32_t maxOffsetSlots = maxPeers + 1;
         constexpr double linkRange = 20.0;
@@ -978,7 +1018,13 @@ static void SetupTC27() {
     // was silently creating an over-subscribed link map → AODV RREQ couldn't
     // reach dst on most seeds (multi-seed pathology). With maxPeers=4 the
     // step becomes 2500us which is comfortably above the floor.
-    constexpr uint32_t maxPeers = 4;
+    //
+    // Round-9 regime-setup (2026-06-07): default still 4 (legacy-preserved);
+    // --maxPeers=N overrides. At round-9 regime --ci=120 the slot step is
+    // (150000/(N+1)/1250)*1250, which is well above 1500us for any N<=99,
+    // so --maxPeers=6 is feasible. Caller must still respect the floor when
+    // --ci is small (e.g. --ci=12 + --maxPeers=6 violates the 1500us floor).
+    const uint32_t maxPeers = (g_maxPeers > 0) ? g_maxPeers : 4u;
     constexpr double   linkRange = 70.0;
     Simulator::Schedule(MilliSeconds(200), [nNodes, maxPeers, linkRange]() {
         const uint32_t maxOffsetSlots = maxPeers + 1;
@@ -1062,7 +1108,38 @@ int main(int argc, char* argv[])
     cmd.AddValue("audioAlign","AAS audio source pacing: off | firstHop", g_audioAlign);
     cmd.AddValue("videoAlign","AVS video source pacing: off | firstHop", g_videoAlign);
     cmd.AddValue("seed",     "Tester seed plumbing: applied via RngSeedManager::SetRun after per-TC CommonSetup.", g_seed);
+    cmd.AddValue("maxPeers", "Round-9: per-node BLE peer cap on TC25/TC27 (0=legacy: TC25=5, TC27=4).", g_maxPeers);
+    cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
+    cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
     cmd.Parse(argc, argv);
+
+    // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
+    // preserve the legacy VIDEO_PKT_SZ=460/VIDEO_INTERVAL=100ms and
+    // AUDIO_PKT_SZ=90/AUDIO_INTERVAL=20ms, so old commands give byte-identical
+    // results.
+    //   --videoKbps=N (N>0):   keep VIDEO_INTERVAL=100ms (10 fps codec window),
+    //                          set VIDEO_PKT_SZ = ceil(N × 1000 ÷ 8 ÷ 10) =
+    //                          N × 12.5 B/frame. So 300 kbps → 3750 B/frame.
+    //                          But the BB manager fragments any packet
+    //                          exceeding MAX_PDU_PAYLOAD (251B) into multi-PDU
+    //                          chains, so 300 kbps at 10 fps would be ~16 PDUs
+    //                          per frame — too high vs the audited
+    //                          3-PDUs-per-CE budget. Round-9 instead picks
+    //                          30 fps (interval=33.333ms) at 1250 B/frame =
+    //                          5 LL PDUs per frame.
+    //   --audioKbps=N (N>0):   keep AUDIO_INTERVAL=20ms (50 fps), set
+    //                          AUDIO_PKT_SZ = ceil(N × 1000 ÷ 8 ÷ 50) =
+    //                          N × 2.5 B/frame. So 80 kbps → 200 B/frame.
+    if (g_videoKbps > 0) {
+        VIDEO_INTERVAL = MicroSeconds(33333);             // 30 fps
+        VIDEO_PKT_SZ   = (g_videoKbps * 1000u / 8u) / 30u; // bytes/frame at 30 fps
+        VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+    }
+    if (g_audioKbps > 0) {
+        AUDIO_INTERVAL = MilliSeconds(20);                // 50 fps (legacy)
+        AUDIO_PKT_SZ   = (g_audioKbps * 1000u / 8u) / 50u; // bytes/frame at 50 fps
+        AUDIO_STRIPPED = AUDIO_PKT_SZ + 7;
+    }
 
     if (g_videoAlign != "off" && g_videoAlign != "firstHop") {
         std::cerr << "Invalid --videoAlign='" << g_videoAlign
