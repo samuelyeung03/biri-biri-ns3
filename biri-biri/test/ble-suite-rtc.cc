@@ -659,7 +659,14 @@ static void PrintRtcResults(const std::string& label)
 }
 
 // ── GROUP A: Ping / Latency Baseline ─────────────────────────────────────
-static void SetupTC1() { CommonSetup(2, 20); g_enablePing = true;
+static void SetupTC1() { CommonSetup(2, 20);
+    // Round-9 throughput-latency campaign: TC1 is the P2P active-stream
+    // baseline (1 hop). Enable audio + video alongside the legacy ping so
+    // RTC_RESULT exposes audio_p99 / video_p99 / audio_pdr / video_pdr at
+    // H=1. Source/dest = (0,1) inherited from CommonSetup (s_sim.srcNode/
+    // dstNode = 0/nNodes-1). AudioTick/VideoTick fire from those statics
+    // independent of TC, so no further plumbing required.
+    g_enableVideo = g_enableAudio = g_enablePing = true;
     SetupLinearChain(2, g_tcDistance, g_tcCi, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC2() { uint32_t n = g_tcHops + 1; CommonSetup(n, 20); g_enablePing = true;
     SetupLinearChain(n, g_tcDistance, g_tcCi, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
@@ -868,7 +875,13 @@ static void SetupTC24() { CommonSetup(6, 30); g_enableVideo = true;
     SetupLinearChain(6, g_tcDistance, 6, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC25() {
     uint32_t nNodes = 20; CommonSetup(nNodes, 60);
-    g_enableVideo = true; g_tcCi = 40; s_ble.connIntervalUnits = 40;
+    // Round-9 throughput-latency campaign: TC25 mesh-small (20 nodes,
+    // 60×60 m, AODV/AOMDV) was previously video-only. Enable audio so
+    // RTC_RESULT exposes audio_p99 + audio_pdr alongside the existing
+    // video metrics. Source/dest = (0, 19) set explicitly below;
+    // AudioTick fires from s_sim.srcNode → s_sim.dstNode independent of
+    // TC, so the same source/sink pair carries both flows.
+    g_enableVideo = g_enableAudio = true; g_tcCi = 40; s_ble.connIntervalUnits = 40;
     s_sim.srcNode = 0; s_sim.dstNode = 19; s_dataStartTime = 10.0;
     // Tester seed override: CommonSetup hardcodes SetRun(1); for random-topology
     // TCs we must re-seed BEFORE generating positions so different seeds give
