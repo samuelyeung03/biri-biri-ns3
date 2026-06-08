@@ -278,6 +278,12 @@ static void SendSdu(uint32_t src, uint32_t dst, uint32_t seq,
 }
 
 // ── Traffic tick functions ────────────────────────────────────────────────
+
+// FRAGSPREAD (H-2026-06-09): forward declaration for the sub-emit helper.
+// Defined immediately after VideoTick. Declared up front because the
+// FRAGSPREAD branch of VideoTick schedules N invocations.
+static void EmitVideoSubFrame();
+
 static void VideoTick()
 {
     if (Simulator::Now().GetSeconds() >= s_simTime) return;
@@ -287,62 +293,130 @@ static void VideoTick()
     // how individual fire times are shifted within their codec window.
     if (g_videoNextNominal == Time(0)) g_videoNextNominal = Simulator::Now();
 
-    Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
-    uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
-    SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
+    // FRAGSPREAD (H-2026-06-09): early-branch gate. When g_fragspread == "off"
+    // (default) the legacy AVS body executes verbatim — zero new statements,
+    // zero new packets, zero new static mutation. Byte-identity preserved.
+    // When g_fragspread != "off" the legacy single-emit + anchor-walk-next
+    // pattern is replaced by N sub-emits scheduled at firstFire + i × δ over
+    // the inter-frame window (architect §1: subordinate scheduler hung off
+    // AVS's anchor accessor; relay sees 1 PDU/CE instead of 4-PDU burst).
+    if (g_fragspread == "off") {
+        Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
+        uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
+        SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
 
-    g_videoNextNominal += VIDEO_INTERVAL;
-    Time nextFire = g_videoNextNominal;
+        g_videoNextNominal += VIDEO_INTERVAL;
+        Time nextFire = g_videoNextNominal;
 
-    if (g_videoAlign == "firstHop") {
-        // Per-packet anchor-alignment trace (instrumentation only — does not
-        // alter AVS behavior). Captures the raw GetNextCeAnchor() value and
-        // whether this tick shifted to anchor-derived fire vs. nominal grid.
-        Time anchorRaw = Time(0);
-        bool tookAnchorPath = false;
-        auto* srcNode = BleNode::GetInstance(s_sim.srcNode);
-        if (srcNode) {
-            const auto& cb = srcNode->GetRoutingManager().GetCallbacks();
-            uint32_t firstHop = UINT32_MAX;
-            if (cb.getNextHop) firstHop = cb.getNextHop(s_sim.srcNode, s_sim.dstNode);
-            if (firstHop != UINT32_MAX && firstHop != s_sim.srcNode) {
-                Time anchor = srcNode->GetNextOutboundCeAnchor(firstHop);
-                anchorRaw = anchor;
-                // Walk forward by CI to find the latest anchor in (Now, nominal].
-                // Land Δ_safe before that anchor. If no anchor falls in the
-                // codec window, fall back to the nominal grid (no shift).
-                if (anchor > Simulator::Now()) {
-                    Time ci   = MicroSeconds(s_ble.connIntervalUnits * 1250u);
-                    Time best = Time(0);
-                    Time a    = anchor;
-                    int guard = 0;
-                    while (a <= g_videoNextNominal && guard++ < 64) {
-                        best = a;
-                        if (ci <= MicroSeconds(0)) break;
-                        a = a + ci;
-                    }
-                    if (best > Simulator::Now()) {
-                        Time target = best - VIDEO_ALIGN_SAFE;
-                        if (target > Simulator::Now() && target <= g_videoNextNominal) {
-                            nextFire = target;
-                            tookAnchorPath = true;
+        if (g_videoAlign == "firstHop") {
+            // Per-packet anchor-alignment trace (instrumentation only — does not
+            // alter AVS behavior). Captures the raw GetNextCeAnchor() value and
+            // whether this tick shifted to anchor-derived fire vs. nominal grid.
+            Time anchorRaw = Time(0);
+            bool tookAnchorPath = false;
+            auto* srcNode = BleNode::GetInstance(s_sim.srcNode);
+            if (srcNode) {
+                const auto& cb = srcNode->GetRoutingManager().GetCallbacks();
+                uint32_t firstHop = UINT32_MAX;
+                if (cb.getNextHop) firstHop = cb.getNextHop(s_sim.srcNode, s_sim.dstNode);
+                if (firstHop != UINT32_MAX && firstHop != s_sim.srcNode) {
+                    Time anchor = srcNode->GetNextOutboundCeAnchor(firstHop);
+                    anchorRaw = anchor;
+                    // Walk forward by CI to find the latest anchor in (Now, nominal].
+                    // Land Δ_safe before that anchor. If no anchor falls in the
+                    // codec window, fall back to the nominal grid (no shift).
+                    if (anchor > Simulator::Now()) {
+                        Time ci   = MicroSeconds(s_ble.connIntervalUnits * 1250u);
+                        Time best = Time(0);
+                        Time a    = anchor;
+                        int guard = 0;
+                        while (a <= g_videoNextNominal && guard++ < 64) {
+                            best = a;
+                            if (ci <= MicroSeconds(0)) break;
+                            a = a + ci;
+                        }
+                        if (best > Simulator::Now()) {
+                            Time target = best - VIDEO_ALIGN_SAFE;
+                            if (target > Simulator::Now() && target <= g_videoNextNominal) {
+                                nextFire = target;
+                                tookAnchorPath = true;
+                            }
                         }
                     }
                 }
             }
+            std::cout << "AVS_TRACE seq=" << (g_videoSeq - 1)
+                      << " now_us=" << Simulator::Now().GetMicroSeconds()
+                      << " anchor_us=" << anchorRaw.GetMicroSeconds()
+                      << " path=" << (tookAnchorPath ? "anchor" : "fallback")
+                      << " nominal_us=" << g_videoNextNominal.GetMicroSeconds()
+                      << " chosen_us=" << nextFire.GetMicroSeconds()
+                      << "\n";
         }
-        std::cout << "AVS_TRACE seq=" << (g_videoSeq - 1)
-                  << " now_us=" << Simulator::Now().GetMicroSeconds()
-                  << " anchor_us=" << anchorRaw.GetMicroSeconds()
-                  << " path=" << (tookAnchorPath ? "anchor" : "fallback")
-                  << " nominal_us=" << g_videoNextNominal.GetMicroSeconds()
-                  << " chosen_us=" << nextFire.GetMicroSeconds()
-                  << "\n";
+
+        Time delay = nextFire - Simulator::Now();
+        if (delay <= MicroSeconds(0)) delay = VIDEO_INTERVAL;  // safety
+        Simulator::Schedule(delay, &VideoTick);
+        return;
     }
 
-    Time delay = nextFire - Simulator::Now();
-    if (delay <= MicroSeconds(0)) delay = VIDEO_INTERVAL;  // safety
-    Simulator::Schedule(delay, &VideoTick);
+    // FRAGSPREAD branch (g_fragspread != "off"). Spread N sub-emits across
+    // the inter-frame window starting at firstFire. Step 2/5 sets firstFire
+    // = Now() unconditionally — step 3/5 wires the AVS anchor walk so the
+    // first sub-emit aligns with the next source-LM CE anchor. The split
+    // commit boundary preserves the per-step smoke gate: this commit's
+    // FRAGSPREAD-on smoke MUST emit non-zero g_fragspreadEmitted at TC25
+    // single-seed even with firstFire=Now() (no anchor alignment yet).
+    Time firstFire = Simulator::Now();
+
+    // Advance the nominal grid by exactly VIDEO_INTERVAL so the next
+    // VideoTick lands on the legacy frame boundary regardless of how the
+    // sub-emit window is shifted within (firstFire, g_videoNextNominal].
+    g_videoNextNominal += VIDEO_INTERVAL;
+
+    // δ = window / N. Architect §6 default window 33.33 ms / N=4 → δ ≈
+    // 8.333 ms (≥ path_CI = 7.5 ms under HWY's reduced post-route CI), so
+    // each sub-emit lands at a different path-CE phase by construction.
+    int64_t deltaUs = static_cast<int64_t>(g_fragspreadWindowMs * 1000.0)
+                      / static_cast<int64_t>(g_fragspreadCount);
+    Time delta = MicroSeconds(deltaUs);
+
+    for (uint32_t i = 0; i < g_fragspreadCount; ++i) {
+        Time fireTime = firstFire + delta * static_cast<int64_t>(i);
+        // Architect §7 frame-tail safety: if a sub-emit's scheduled time
+        // would exceed the next frame's nominal grid time, drop it. This
+        // is a degraded codec frame (PDR loss is by design at the sub-frame
+        // grain), NOT a p99 amplification.
+        if (fireTime >= g_videoNextNominal) {
+            ++g_fragspreadDropped;
+            continue;
+        }
+        Time delay = fireTime - Simulator::Now();
+        if (delay < MicroSeconds(0)) delay = MicroSeconds(0);
+        Simulator::Schedule(delay, &EmitVideoSubFrame);
+        ++g_fragspreadEmitted;
+    }
+
+    // Schedule next VideoTick at the next nominal grid boundary. The N
+    // sub-emits scheduled above complete within (firstFire, g_videoNextNominal];
+    // the next VideoTick fires at g_videoNextNominal regardless.
+    Time nextDelay = g_videoNextNominal - Simulator::Now();
+    if (nextDelay <= MicroSeconds(0)) nextDelay = VIDEO_INTERVAL;  // safety
+    Simulator::Schedule(nextDelay, &VideoTick);
+}
+
+// FRAGSPREAD (H-2026-06-09): per-sub-emit packet emission. Mirrors the
+// legacy VideoTick "emit at Now()" idiom but with sub-frame-sized payload
+// (VIDEO_PKT_SZ_FRAG + gattOverhead). Each sub-emit increments g_videoSeq
+// so receiver-side accounting tallies arrivals at the sub-frame grain.
+// Captured srcTxUs is Simulator::Now() AT EMIT TIME (not at schedule time)
+// so OWD telemetry measures actual transit from source-emit to dst-arrival.
+static void EmitVideoSubFrame()
+{
+    if (Simulator::Now().GetSeconds() >= s_simTime) return;
+    Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ_FRAG + s_sim.gattOverhead);
+    uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
+    SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
 }
 
 static void AudioTick()
