@@ -126,6 +126,30 @@ static std::string g_audioAlign = "off";
 //   firstHop  — schedule next VideoTick at (next source→relay1 CE anchor − Δ_safe).
 static std::string g_videoAlign = "off";
 
+// FRAGSPREAD (H-2026-06-09, round-10 axis Z) flags: source-side video frame
+// fragmentation. When `g_fragspread != "off"`, VideoTick splits the video
+// frame SDU into N=g_fragspreadCount sub-frames and emits each at AVS-aligned
+// path-CE anchors spread over g_fragspreadWindowMs of the inter-frame window.
+// Reduces per-relay arrival-burst depth (4 PDUs in 1 source CE → 1 PDU/CE).
+//   off       — preserve baseline 1-emit-per-VideoTick cadence (default).
+//   firstHop  — split frame into N sub-emits at anchor-aligned offsets.
+//   all       — forward-compat placeholder; identical to firstHop at the
+//               source layer (relay-side spread reserved for future surface).
+// Frame rate, total bitrate, and codec semantics unchanged — only WHEN the
+// existing PDU budget within the inter-frame window is emitted.
+static std::string g_fragspread       = "off";
+static uint32_t    g_fragspreadCount  = 4;
+static double      g_fragspreadWindowMs = 33.333;
+
+// FRAGSPREAD telemetry counters: g_fragspreadEmitted bumps at each scheduled
+// sub-emit; g_fragspreadDropped bumps when a sub-emit's scheduled time
+// would exceed g_videoNextNominal (the next frame's nominal grid time —
+// architect §7 "frame-tail safety: the dropped sub-frame degrades the codec
+// frame, NOT p99 amplification"). Both are pure counters surfaced in
+// RTC_RESULT for tester / Pass A observability; reset in ResetRtcCounters.
+static uint64_t g_fragspreadEmitted = 0;
+static uint64_t g_fragspreadDropped = 0;
+
 // Tester seed plumbing (per master directive, option (b)): CommonSetup calls
 // RngSeedManager::SetRun(1) unconditionally so --RngRun is overwritten. We
 // expose --seed=N here and re-apply RngSeedManager::SetRun(g_seed) after the
@@ -177,6 +201,18 @@ static uint32_t AUDIO_STRIPPED = AUDIO_PKT_SZ + 7;
 static const uint32_t CHAT_STRIPPED  = CHAT_PKT_SZ  + 7;
 static const uint32_t PING_STRIPPED  = PING_PKT_SZ  + 7;
 
+// FRAGSPREAD (H-2026-06-09): per-sub-frame app-layer payload size. Mirrors
+// VIDEO_PKT_SZ semantics — this is the byte size of one sub-frame BEFORE
+// gattOverhead. Computed in main() post-CLI-parse when g_fragspread != "off"
+// as ceil(VIDEO_PKT_SZ / g_fragspreadCount). When g_fragspread == "off"
+// this static is never read (the legacy VideoTick path uses VIDEO_PKT_SZ
+// directly). The receiver-side RtcDeliveryHook keys on pktSize ==
+// VIDEO_STRIPPED to count delivered video; under FRAGSPREAD VIDEO_STRIPPED
+// is rewritten to VIDEO_PKT_SZ_FRAG + 7 so the hook matches sub-frame
+// arrivals (sub-frame-grain PDR accounting; tester / analyst aware per
+// design plan §7).
+static uint32_t VIDEO_PKT_SZ_FRAG = 0;
+
 static void ResetRtcCounters()
 {
     g_videoSeq = g_audioSeq = g_chatSeq = g_pingSeq = 0;
@@ -194,6 +230,10 @@ static void ResetRtcCounters()
     // change to AODV/AOMDV behavior.
     AodvNodeEngine::s_rerrEmittedTotal  = 0;
     AodvNodeEngine::s_rerrReceivedTotal = 0;
+    // FRAGSPREAD (H-2026-06-09): zero sub-emit counters. Pure telemetry;
+    // does not alter scheduling.
+    g_fragspreadEmitted = 0;
+    g_fragspreadDropped = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -1133,6 +1173,9 @@ int main(int argc, char* argv[])
     cmd.AddValue("maxPeers", "Round-9: per-node BLE peer cap on TC25/TC27 (0=legacy: TC25=5, TC27=4).", g_maxPeers);
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
+    cmd.AddValue("fragspread", "FRAGSPREAD (H-2026-06-09): source-side video frame fragmentation policy: off | firstHop | all (default off).", g_fragspread);
+    cmd.AddValue("fragspreadCount", "FRAGSPREAD: number of sub-frames per video tick (range 2..8, default 4).", g_fragspreadCount);
+    cmd.AddValue("fragspreadWindowMs", "FRAGSPREAD: width in ms over which the N sub-emits are spread (range 16.0..40.0, default 33.333).", g_fragspreadWindowMs);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1169,6 +1212,41 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // FRAGSPREAD (H-2026-06-09): validate knobs and, when enabled, recompute
+    // VIDEO_PKT_SZ_FRAG + VIDEO_STRIPPED so the receiver-side RtcDeliveryHook
+    // matches sub-frame-sized arrivals (sub-frame-grain PDR accounting). The
+    // recompute MUST land after the --videoKbps block above so VIDEO_PKT_SZ
+    // reflects the codec rate first; FRAGSPREAD then derives the sub-frame
+    // size from it. When --fragspread=off the legacy VIDEO_STRIPPED computed
+    // above (VIDEO_PKT_SZ + 7) is left untouched → byte-identical default.
+    if (g_fragspread != "off" && g_fragspread != "firstHop" && g_fragspread != "all") {
+        std::cerr << "Invalid --fragspread='" << g_fragspread
+                  << "' (valid: off | firstHop | all)\n";
+        return 1;
+    }
+    if (g_fragspreadCount < 2 || g_fragspreadCount > 8) {
+        std::cerr << "Invalid --fragspreadCount=" << g_fragspreadCount
+                  << " (valid range: 2..8)\n";
+        return 1;
+    }
+    if (g_fragspreadWindowMs < 16.0 || g_fragspreadWindowMs > 40.0) {
+        std::cerr << "Invalid --fragspreadWindowMs=" << g_fragspreadWindowMs
+                  << " (valid range: 16.0..40.0)\n";
+        return 1;
+    }
+    if (g_fragspread != "off") {
+        // ceil(VIDEO_PKT_SZ / N) — split the app-layer SDU into N pieces.
+        // At V200 N=4: VIDEO_PKT_SZ = 833 → 209 B/sub-frame (216 B with
+        // gattOverhead, ≤ MAX_FRAG_DATA = 240 B → exactly 1 LL PDU per
+        // sub-emit, the architect-named 1-PDU-per-CE goal).
+        // At V300 N=4: VIDEO_PKT_SZ = 1250 → 313 B/sub-frame (320 B with
+        // gattOverhead, > MAX_FRAG_DATA → 2 LL PDUs per sub-emit; the
+        // architect-named degenerate case where tester picks N=8 to recover
+        // 1-PDU grain). Coder does NOT auto-clamp — the tunable is exposed.
+        VIDEO_PKT_SZ_FRAG = (VIDEO_PKT_SZ + g_fragspreadCount - 1) / g_fragspreadCount;
+        VIDEO_STRIPPED = VIDEO_PKT_SZ_FRAG + 7;
+    }
+
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
         case 1: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::AODV);  break;
@@ -1179,7 +1257,10 @@ int main(int argc, char* argv[])
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
-              << " videoAlign=" << g_videoAlign << "\n";
+              << " videoAlign=" << g_videoAlign
+              << " fragspread=" << g_fragspread
+              << " fragspreadCount=" << g_fragspreadCount
+              << " fragspreadWindowMs=" << g_fragspreadWindowMs << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
