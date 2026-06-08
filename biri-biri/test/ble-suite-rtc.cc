@@ -361,13 +361,38 @@ static void VideoTick()
     }
 
     // FRAGSPREAD branch (g_fragspread != "off"). Spread N sub-emits across
-    // the inter-frame window starting at firstFire. Step 2/5 sets firstFire
-    // = Now() unconditionally — step 3/5 wires the AVS anchor walk so the
-    // first sub-emit aligns with the next source-LM CE anchor. The split
-    // commit boundary preserves the per-step smoke gate: this commit's
-    // FRAGSPREAD-on smoke MUST emit non-zero g_fragspreadEmitted at TC25
-    // single-seed even with firstFire=Now() (no anchor alignment yet).
+    // the inter-frame window starting at firstFire. firstFire is the first
+    // source→relay1 path-CE anchor at-or-after Now(); subsequent sub-emits
+    // i=1..N-1 land at firstFire + i × δ. δ is chosen so consecutive
+    // sub-emits land at successive path-CE anchors (one per CE, the
+    // architect §1 1-PDU-per-CE goal).
+    //
+    // Anchor walk is read-only on the BleNode — same accessor AAS/AVS use,
+    // single read per VideoTick (architect §4 "subordinate scheduler hung
+    // off AVS"; no per-sub-emit re-walk).
     Time firstFire = Simulator::Now();
+    {
+        auto* srcNode = BleNode::GetInstance(s_sim.srcNode);
+        if (srcNode) {
+            const auto& cb = srcNode->GetRoutingManager().GetCallbacks();
+            uint32_t firstHop = UINT32_MAX;
+            if (cb.getNextHop) firstHop = cb.getNextHop(s_sim.srcNode, s_sim.dstNode);
+            if (firstHop != UINT32_MAX && firstHop != s_sim.srcNode) {
+                Time anchor = srcNode->GetNextOutboundCeAnchor(firstHop);
+                // Mirror AVS Δ_safe back-step so the emit lands JUST BEFORE
+                // the CE anchor (so the pkt is queued before the source-LM's
+                // CE fires, not after it). Anchor is the controller's next
+                // outbound CE on the source→relay1 link (read-only contract,
+                // BleNode.h:902-907).
+                if (anchor > Simulator::Now()) {
+                    Time target = anchor - VIDEO_ALIGN_SAFE;
+                    if (target > Simulator::Now()) {
+                        firstFire = target;
+                    }
+                }
+            }
+        }
+    }
 
     // Advance the nominal grid by exactly VIDEO_INTERVAL so the next
     // VideoTick lands on the legacy frame boundary regardless of how the
