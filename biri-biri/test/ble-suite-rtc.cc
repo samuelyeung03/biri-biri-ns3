@@ -14,6 +14,7 @@
 #include "ns3/ble-phy.h"
 
 #include "../src/protocol/AodvRouting.h"
+#include "../src/protocol/AodvNodeEngine.h"
 #include "../src/protocol/FloodRouting.h"
 #include "../src/model/BleConfig.h"
 #include "../src/model/SimConfig.h"
@@ -188,6 +189,11 @@ static void ResetRtcCounters()
     g_videoOwdSamples.clear();
     g_audioNextNominal = ns3::Time(0);
     g_videoNextNominal = ns3::Time(0);
+    // Round-10 RERR-frequency probe: zero process-global RERR counters
+    // so RTC_RESULT exposes per-seed counts. Pure telemetry; no semantic
+    // change to AODV/AOMDV behavior.
+    AodvNodeEngine::s_rerrEmittedTotal  = 0;
+    AodvNodeEngine::s_rerrReceivedTotal = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -654,7 +660,10 @@ static void PrintRtcResults(const std::string& label)
               << " audio_owd_ms=" << (g_audioRx > 0 ? g_audioOwdSumUs/g_audioRx/1000.0 : 0.0)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
               << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
-              << " videoAlign=" << g_videoAlign << "\n";
+              << " videoAlign=" << g_videoAlign
+              << " rerr_emit=" << AodvNodeEngine::s_rerrEmittedTotal
+              << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal
+              << "\n";
     std::cout << "===================\n";
 }
 

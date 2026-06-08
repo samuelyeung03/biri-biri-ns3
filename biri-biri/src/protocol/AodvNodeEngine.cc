@@ -522,6 +522,9 @@ void AodvNodeEngine::HandleRerr(Ptr<Packet> pkt)
     AodvRerrHeader hdr;
     if (pkt->GetSize() < hdr.GetSerializedSize()) return;
     pkt->RemoveHeader(hdr);
+    // Telemetry-only: count every accepted RERR-receive across all
+    // engine instances. Read-only on routing logic; no behavior change.
+    ++s_rerrReceivedTotal;
 
     auto it = m_aodvTable.find(hdr.GetUnreachDst());
     if (it != m_aodvTable.end())
@@ -616,6 +619,9 @@ void AodvNodeEngine::HandleData(Ptr<Packet> pkt)
         Ptr<Packet> rpkt = Create<Packet>(0);
         rpkt->AddHeader(rerr);
         m_tx.broadcastToPeers(UINT32_MAX, rpkt);
+        // Telemetry-only: count fresh RERR generation by a relay
+        // due to missing next-hop. Read-only; no behavior change.
+        ++s_rerrEmittedTotal;
         return;
     }
 
