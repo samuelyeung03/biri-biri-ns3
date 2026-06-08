@@ -729,7 +729,11 @@ static void PrintRtcResults(const std::string& label)
         uint64_t videoTx = g_videoSeq;
         double videoPdr = videoTx > 0 ? 100.0 * g_videoRx / videoTx : 0.0;
         double videoOwd = g_videoRx > 0 ? g_videoOwdSumUs / g_videoRx / 1000.0 : 0.0;
-        double videoBr  = g_videoRx * VIDEO_PKT_SZ * 8.0 / 1000.0 / dataDurS;
+        // FRAGSPREAD (H-2026-06-09): under FRAGSPREAD each delivered packet
+        // is a sub-frame of VIDEO_PKT_SZ_FRAG bytes (not VIDEO_PKT_SZ); the
+        // bitrate formula must use the actual delivered packet size.
+        const uint32_t videoBytePerPkt = (g_fragspread != "off") ? VIDEO_PKT_SZ_FRAG : VIDEO_PKT_SZ;
+        double videoBr  = g_videoRx * videoBytePerPkt * 8.0 / 1000.0 / dataDurS;
         std::cout << "  VIDEO  tx=" << videoTx << " rx=" << g_videoRx
                   << " PDR=" << std::fixed << std::setprecision(1) << videoPdr << "%"
                   << " OWD=" << videoOwd << "ms bitrate=" << videoBr << "kbps\n";
@@ -802,6 +806,11 @@ static void PrintRtcResults(const std::string& label)
               << " videoAlign=" << g_videoAlign
               << " rerr_emit=" << AodvNodeEngine::s_rerrEmittedTotal
               << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal
+              << " fragspread=" << g_fragspread
+              << " fragspread_count=" << g_fragspreadCount
+              << " fragspread_window_ms=" << g_fragspreadWindowMs
+              << " frags_emitted=" << g_fragspreadEmitted
+              << " frags_dropped=" << g_fragspreadDropped
               << "\n";
     std::cout << "===================\n";
 }
