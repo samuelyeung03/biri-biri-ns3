@@ -313,7 +313,13 @@ static void VideoTick()
                 // Land Δ_safe before that anchor. If no anchor falls in the
                 // codec window, fall back to the nominal grid (no shift).
                 if (anchor > Simulator::Now()) {
-                    Time ci   = MicroSeconds(s_ble.connIntervalUnits * 1250u);
+                    // Use path-CI stride when CIG-managed (postRouteCi),
+                    // otherwise fall back to bg-CI. Fixes anchor-walk stepping
+                    // at 150ms instead of 7.5ms on CIG paths.
+                    uint32_t ciUnits = (g_tcBiribiri && g_tcPostRouteCi > 0)
+                                       ? g_tcPostRouteCi
+                                       : s_ble.connIntervalUnits;
+                    Time ci   = MicroSeconds(ciUnits * 1250u);
                     Time best = Time(0);
                     Time a    = anchor;
                     int guard = 0;
@@ -379,7 +385,13 @@ static void AudioTick()
                 // Land Δ_safe before that anchor. If no anchor falls in the
                 // codec window, fall back to the nominal grid (no shift).
                 if (anchor > Simulator::Now()) {
-                    Time ci   = MicroSeconds(s_ble.connIntervalUnits * 1250u);
+                    // Use path-CI stride when CIG-managed (postRouteCi),
+                    // otherwise fall back to bg-CI. Fixes anchor-walk stepping
+                    // at 150ms instead of 7.5ms on CIG paths.
+                    uint32_t ciUnits = (g_tcBiribiri && g_tcPostRouteCi > 0)
+                                       ? g_tcPostRouteCi
+                                       : s_ble.connIntervalUnits;
+                    Time ci   = MicroSeconds(ciUnits * 1250u);
                     Time best = Time(0);
                     Time a    = anchor;
                     int guard = 0;
