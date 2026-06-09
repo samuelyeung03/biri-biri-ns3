@@ -194,6 +194,11 @@ static void ResetRtcCounters()
     // change to AODV/AOMDV behavior.
     AodvNodeEngine::s_rerrEmittedTotal  = 0;
     AodvNodeEngine::s_rerrReceivedTotal = 0;
+    // Round-15 radio airtime utilization probe: zero PHY-level counters.
+    BlePhy::s_totalTxNs = 0;
+    BlePhy::s_totalRxNs = 0;
+    BlePhy::s_txCount   = 0;
+    BlePhy::s_rxCount   = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -662,8 +667,23 @@ static void PrintRtcResults(const std::string& label)
               << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
               << " videoAlign=" << g_videoAlign
               << " rerr_emit=" << AodvNodeEngine::s_rerrEmittedTotal
-              << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal
-              << "\n";
+              << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal;
+    // Round-15 radio airtime utilization probe: append aggregate TX/RX ns
+    // and compute utilization percentage. Denominator = nNodes * simTime.
+    {
+        double totalRadioNs = static_cast<double>(s_sim.nNodes) * s_simTime * 1e9;
+        double txPct = (totalRadioNs > 0) ? 100.0 * BlePhy::s_totalTxNs / totalRadioNs : 0.0;
+        double rxPct = (totalRadioNs > 0) ? 100.0 * BlePhy::s_totalRxNs / totalRadioNs : 0.0;
+        double utilPct = txPct + rxPct;
+        std::cout << " radio_tx_ns=" << BlePhy::s_totalTxNs
+                  << " radio_rx_ns=" << BlePhy::s_totalRxNs
+                  << " radio_tx_pct=" << std::setprecision(4) << txPct
+                  << " radio_rx_pct=" << std::setprecision(4) << rxPct
+                  << " radio_util_pct=" << std::setprecision(4) << utilPct
+                  << " radio_tx_count=" << BlePhy::s_txCount
+                  << " radio_rx_count=" << BlePhy::s_rxCount;
+    }
+    std::cout << "\n";
     std::cout << "===================\n";
 }
 

@@ -314,6 +314,9 @@ BleDiagEnabled ()
 				txParams->SetChannel(m_channelIndex);
                 NS_ASSERT(m_channel != nullptr);
 				m_channel->StartTx (txParams);
+				// Radio airtime telemetry: accumulate TX duration (ns)
+				s_totalTxNs += txParams->duration.GetNanoSeconds();
+				s_txCount++;
 				m_pendingEndTx = Simulator::Schedule(txParams->duration,
                     &BlePhy::EndTx,this,packet->Copy());
                 NS_LOG_INFO ("EndTx event scheduled in: " << txParams->duration);
@@ -421,6 +424,9 @@ BleDiagEnabled ()
 					if (m_params.size()<1){
 						m_params.push_back(sfParams);
 						sfParams->SetBer(0);
+						// Radio airtime telemetry: accumulate RX duration (ns)
+						s_totalRxNs += sfParams->duration.GetNanoSeconds();
+						s_rxCount++;
 						//generate ending event
 						sfParams->SetEvent(Simulator::Schedule(
                               sfParams->duration,&BlePhy::EndRx,this,sfParams));
@@ -428,6 +434,11 @@ BleDiagEnabled ()
 					else {
 						//check if there is a collision
 						sfParams->SetBer(0);
+						// Radio airtime telemetry: accumulate RX duration (ns)
+						// (counts even collided receptions — the radio is busy
+						// regardless of whether the packet decodes cleanly)
+						s_totalRxNs += sfParams->duration.GetNanoSeconds();
+						s_rxCount++;
 						sfParams->SetEvent(Simulator::Schedule(
                               sfParams->duration,&BlePhy::EndRx,this,sfParams));  
 						if (m_enableErrorModel)

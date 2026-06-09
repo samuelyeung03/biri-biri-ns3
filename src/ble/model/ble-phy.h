@@ -194,6 +194,18 @@ public:
   bool StartTx (Ptr<Packet> packet);
   void EndTx (Ptr<Packet> packet);
   EventId& GetPendingEndTx () { return m_pendingEndTx; }
+
+  // ── Radio airtime utilization counters (pure telemetry) ──────────────
+  // Accumulated nanoseconds of TX and RX across ALL BlePhy instances in the
+  // process. Reset before each run by the test harness (ResetRtcCounters).
+  // Instrumentation sites: StartTx (accumulates computed on-air duration at
+  // TX initiation) and StartRx/EndRx (accumulates on-air duration of each
+  // successfully-started reception).
+  inline static uint64_t s_totalTxNs = 0;
+  inline static uint64_t s_totalRxNs = 0;
+  inline static uint64_t s_txCount   = 0;
+  inline static uint64_t s_rxCount   = 0;
+
   /**
    *
    */
