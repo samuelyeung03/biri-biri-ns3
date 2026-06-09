@@ -221,6 +221,17 @@ namespace ns3 {
       // Returns true if the LM queue has pending data to send.
       bool HasPendingData () const;
 
+      // ── RACAD-AUDIO (round 12): class-aware enqueue/dequeue ─────────
+      // EnqueueClassed: routes a QueueItem to m_audioQueue, m_videoQueue, or
+      // m_queue based on the BleTxClassTag on its packet. Falls through to
+      // m_queue when RACAD-AUDIO is off or tag is missing (BULK).
+      void EnqueueClassed (Ptr<QueueItem> item);
+      // DequeueNextForTx: drains audio first, then video, then bulk.
+      // Returns nullptr if all queues empty.
+      Ptr<QueueItem> DequeueNextForTx ();
+      // AnyQueueNonEmpty: MD-bit OR semantics over all class queues.
+      bool AnyQueueNonEmpty () const;
+
       void SetCurrentPacket (Ptr<Packet> packet);
       Ptr<Packet> GetCurrentPacket (void);
 
@@ -372,6 +383,11 @@ namespace ns3 {
 
       // ── RACAD-AUDIO (round 12) ─────────────────────────────────────────
       inline static bool s_racadAudioEnabled = false;
+      // Per-LM flag (latched from s_racadAudioEnabled at construction).
+      bool m_racadEnabled = false;
+      // Class queues (allocated only when m_racadEnabled = true).
+      Ptr<DropTailQueue<QueueItem>> m_audioQueue;
+      Ptr<DropTailQueue<QueueItem>> m_videoQueue;
   };
 }
 #endif /* BLE_LINK_MANAGER_H */
