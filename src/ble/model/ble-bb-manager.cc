@@ -851,7 +851,21 @@ BleDiagEnabled ()
          else
          {
            NS_LOG_INFO (" Link to destination of current packet exists ");
-           Ptr<BleLinkManager> activeLinkManager = GetLinkManager (destAddr);
+           // DUAL-PIPE: round-robin across all LMs to this peer.
+           Ptr<BleLinkManager> activeLinkManager;
+           auto allLms = GetLinkManagersTo (destAddr);
+           if (allLms.size () > 1)
+             {
+               uint32_t& rrIdx = m_dualPipeRRIndex[destAddr];
+               uint32_t chosen = rrIdx % allLms.size ();
+               activeLinkManager = allLms[chosen];
+               if (chosen > 0) s_dualPipeRRCount++;
+               rrIdx++;
+             }
+           else
+             {
+               activeLinkManager = GetLinkManager (destAddr);
+             }
            if (activeLinkManager == nullptr)
              {
                NS_LOG_ERROR ("GetLinkManager returned nullptr for " << destAddr

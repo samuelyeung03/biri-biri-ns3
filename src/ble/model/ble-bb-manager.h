@@ -37,6 +37,7 @@
 #include <ns3/packet.h>
 #include <ns3/simulator.h>
 #include <unordered_map>
+#include <map>
 #include <vector>
 
 #include <ns3/constants.h>
@@ -67,6 +68,10 @@ namespace ns3 {
       void DoDispose (void);
 
       static TypeId GetTypeId (void);
+
+      // DUAL-PIPE: aggregate counter of round-robin dispatches to non-first LM.
+      // Reset by test harness per-run; read for telemetry.
+      inline static uint64_t s_dualPipeRRCount = 0;
 
       BlePhy::State GetPhyState ();
 
@@ -283,6 +288,10 @@ namespace ns3 {
       Ptr<BleScheduler> m_scheduler;
 
       uint8_t m_nextFragId = 0; // rolling fragment ID for L2CAP fragmentation
+
+      // DUAL-PIPE: per-destination round-robin counter for multi-LM dispatch.
+      // Incremented each time a packet is dispatched to a peer with >1 LM.
+      std::map<Mac16Address, uint32_t> m_dualPipeRRIndex;
 
       // Tracks which slot was assigned to each LM so it can be released on drop.
       struct SlotRecord { uint32_t ciUnits; uint32_t slotOffset; };
