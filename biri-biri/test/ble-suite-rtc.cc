@@ -146,6 +146,13 @@ static uint32_t g_seed = 1;
 static uint32_t g_videoKbps = 0;
 static uint32_t g_audioKbps = 0;
 static uint32_t g_maxPeers  = 0;
+
+// DUAL-PIPE (H-2026-06-09): two forward-path ACL connections per hop.
+static bool     g_dualPipe  = false;
+// Telemetry counters (reset in ResetRtcCounters; surfaced in RTC_RESULT).
+static uint32_t g_dualPipeLms = 0;  // count of dual-pipe LMs created
+static uint64_t g_dualPipeRR  = 0;  // round-robin dispatches to LM-2
+
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
@@ -199,6 +206,9 @@ static void ResetRtcCounters()
     BlePhy::s_totalRxNs = 0;
     BlePhy::s_txCount   = 0;
     BlePhy::s_rxCount   = 0;
+    // DUAL-PIPE (H-2026-06-09): zero dual-pipe telemetry.
+    g_dualPipeLms = 0;
+    g_dualPipeRR  = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -456,6 +466,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ble.maxConn           = (g_maxPeers > 0) ? g_maxPeers : 4u;
     s_ble.biriBiri          = g_tcBiribiri;
     s_ble.postRouteCiUnits  = g_tcPostRouteCi;
+    s_ble.dualPipe          = g_dualPipe;
     s_ble.bgCiMult          = 0.0;
 
     s_sim.nNodes        = nNodes;
@@ -683,6 +694,9 @@ static void PrintRtcResults(const std::string& label)
                   << " radio_tx_count=" << BlePhy::s_txCount
                   << " radio_rx_count=" << BlePhy::s_rxCount;
     }
+    // DUAL-PIPE (H-2026-06-09): append dual-pipe telemetry.
+    std::cout << " dual_pipe_lms=" << g_dualPipeLms
+              << " dual_pipe_rr=" << g_dualPipeRR;
     std::cout << "\n";
     std::cout << "===================\n";
 }
@@ -1153,6 +1167,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("maxPeers", "Round-9: per-node BLE peer cap on TC25/TC27 (0=legacy: TC25=5, TC27=4).", g_maxPeers);
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
+    cmd.AddValue("dualPipe", "DUAL-PIPE: two forward-path ACL connections per hop (default: false).", g_dualPipe);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1199,7 +1214,8 @@ int main(int argc, char* argv[])
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
-              << " videoAlign=" << g_videoAlign << "\n";
+              << " videoAlign=" << g_videoAlign
+              << " dualPipe=" << g_dualPipe << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;

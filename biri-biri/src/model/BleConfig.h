@@ -61,4 +61,11 @@ struct BleConfig
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.
     uint32_t clmMax                = 0;
+
+    // ── Dual-pipe forward path (H-2026-06-09-DUAL-PIPE) ─────────────────
+    // When true, UpgradePathToCis creates a second ACL connection per
+    // forward-path hop, giving 2x3=6 PDU/CI aggregate drain. Both LMs are
+    // CIG-managed with staggered anchors. Default off preserves legacy
+    // single-pipe behavior byte-identically.
+    bool     dualPipe              = false;
 };
