@@ -61,4 +61,12 @@ struct BleConfig
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.
     uint32_t clmMax                = 0;
+
+    // ── MD-EXTEND: dynamic CE extension ─────────────────────────────────
+    // When enabled, CIG-managed path CEs that exhaust their cisWindow budget
+    // but still have queued data will opportunistically extend into adjacent
+    // idle airtime (checked via GetMinTimeUntilNextAnyCe > 1500us guard).
+    // Extension is capped at mdExtendMaxUs total additional microseconds per CE.
+    bool     mdExtend              = false;
+    uint32_t mdExtendMaxUs         = 3500;   // max extension beyond cisWindow per CE
 };

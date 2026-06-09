@@ -146,6 +146,14 @@ static uint32_t g_seed = 1;
 static uint32_t g_videoKbps = 0;
 static uint32_t g_audioKbps = 0;
 static uint32_t g_maxPeers  = 0;
+
+// MD-EXTEND (H-2026-06-09): dynamic CE extension via BLE More Data bit.
+//   --mdExtend=off  → legacy (no extension beyond cisWindow budget).
+//   --mdExtend=on   → extend CIG-managed CEs into idle airtime when queue non-empty.
+//   --mdExtendMaxUs → cap on total extension beyond cisWindow per CE (default 3500us).
+static std::string g_mdExtend    = "off";
+static uint32_t    g_mdExtendMaxUs = 3500;
+
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
@@ -194,6 +202,9 @@ static void ResetRtcCounters()
     // change to AODV/AOMDV behavior.
     AodvNodeEngine::s_rerrEmittedTotal  = 0;
     AodvNodeEngine::s_rerrReceivedTotal = 0;
+    // MD-EXTEND telemetry: zero per-seed.
+    BleLinkManager::s_mdExtensions = 0;
+    BleLinkManager::s_mdExtraPdus  = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -663,6 +674,8 @@ static void PrintRtcResults(const std::string& label)
               << " videoAlign=" << g_videoAlign
               << " rerr_emit=" << AodvNodeEngine::s_rerrEmittedTotal
               << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal
+              << " md_ext=" << BleLinkManager::s_mdExtensions
+              << " md_ext_pdus=" << BleLinkManager::s_mdExtraPdus
               << "\n";
     std::cout << "===================\n";
 }
@@ -1133,6 +1146,8 @@ int main(int argc, char* argv[])
     cmd.AddValue("maxPeers", "Round-9: per-node BLE peer cap on TC25/TC27 (0=legacy: TC25=5, TC27=4).", g_maxPeers);
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
+    cmd.AddValue("mdExtend", "MD-EXTEND: dynamic CE extension (off | on).", g_mdExtend);
+    cmd.AddValue("mdExtendMaxUs","MD-EXTEND: max extension beyond cisWindow per CE in us (default 3500).", g_mdExtendMaxUs);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1169,6 +1184,17 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // MD-EXTEND: validate and propagate to BleConfig + LM inline statics.
+    if (g_mdExtend != "off" && g_mdExtend != "on") {
+        std::cerr << "Invalid --mdExtend='" << g_mdExtend
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    s_ble.mdExtend     = (g_mdExtend == "on");
+    s_ble.mdExtendMaxUs = g_mdExtendMaxUs;
+    BleLinkManager::s_mdExtendEnabled = s_ble.mdExtend;
+    BleLinkManager::s_mdExtendMaxUs   = s_ble.mdExtendMaxUs;
+
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
         case 1: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::AODV);  break;
@@ -1179,7 +1205,9 @@ int main(int argc, char* argv[])
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
-              << " videoAlign=" << g_videoAlign << "\n";
+              << " videoAlign=" << g_videoAlign
+              << " mdExtend=" << g_mdExtend
+              << " mdExtendMaxUs=" << g_mdExtendMaxUs << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
