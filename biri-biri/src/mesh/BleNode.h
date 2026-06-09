@@ -383,7 +383,16 @@ public:
             Time hopAnchorOffset = subOffset + hopSpacing * static_cast<int64_t>(k);
             Time anchorTime      = Simulator::Now() + hopAnchorOffset;
 
-            masterBbm->StartCig(masterLm, slaveLm, anchorTime, isoInterval);
+            if (!m_ble.noCig) {
+                masterBbm->StartCig(masterLm, slaveLm, anchorTime, isoInterval);
+            } else {
+                // noCig: directly reduce CI on both endpoints.
+                // SetConnInterval is immediate (no pending-instant delay).
+                // The LMs will fire at the new CI starting from their next
+                // naturally-scheduled CE event.
+                masterLm->SetConnInterval(isoInterval);
+                slaveLm->SetConnInterval(isoInterval);
+            }
             masterLm->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
             slaveLm ->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
 
@@ -423,7 +432,7 @@ public:
             if (mIt != m_cisHopMasterBbm.end())
             {
                 auto masterBbm = mIt->second;
-                if (masterBbm && stoppedBbms.insert(GetPointer(masterBbm)).second)
+                if (!m_ble.noCig && masterBbm && stoppedBbms.insert(GetPointer(masterBbm)).second)
                     masterBbm->StopCig();
                 m_cisHopMasterBbm.erase(mIt);
             }

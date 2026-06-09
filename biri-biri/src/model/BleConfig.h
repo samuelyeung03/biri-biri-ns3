@@ -55,6 +55,7 @@ struct BleConfig
 
     // ── Pipeline scheduling (--biri-biri) ───────────────────────────────
     bool     biriBiri              = false;
+    bool     noCig                 = false;  // skip StartCig in UpgradePathToCis (CI compress only, no CIG hop-stagger)
     double   bgCiMult              = 2.0;
 
     // ── Capacity Load Metric (CLM) ──────────────────────────────────────

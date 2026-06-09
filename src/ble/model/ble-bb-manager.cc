@@ -411,13 +411,15 @@ BleDiagEnabled ()
     {
       NS_LOG_FUNCTION (this << triggerLm << newCi);
 
-      // Count non-CIG master LMs (including triggerLm) to compute slot step.
-      // Real nRF SDC: step = newCI / (numConnections + 1).
+      // Count non-CIG master LMs at the SAME CI to compute slot step.
+      // PATH-BUDGET-ISOLATE: bg masters at a different CI (e.g. 150ms) must
+      // not dilute the budget of path masters at 7.5ms.
       int numMasters = 0;
       for (auto& lm : m_linkManagers)
         {
           if (lm->IsCigManaged ())                                      continue;
           if (lm->GetExpectedRole () != BleLinkManager::MASTER_ROLE)    continue;
+          if (lm != triggerLm && lm->GetConnInterval () != newCi)       continue;
           ++numMasters;
         }
 
@@ -434,6 +436,7 @@ BleDiagEnabled ()
           if (lm == triggerLm)                                          continue;
           if (lm->IsCigManaged ())                                      continue;
           if (lm->GetExpectedRole () != BleLinkManager::MASTER_ROLE)    continue;
+          if (lm->GetConnInterval () != newCi)                          continue;
 
           // Slot i: offset = i * step.  Apply at Instant = counter + 2.
           Time     offset  = MicroSeconds (i * stepUs);

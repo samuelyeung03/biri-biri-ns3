@@ -98,6 +98,10 @@ static uint32_t g_phyMode    = 2;
 static uint32_t g_tcCi       = 6;
 static bool     g_tcNoise    = true;
 static bool     g_tcBiribiri = false;
+static bool     g_tcNoCig    = false;  // PATH-BUDGET-ISOLATE: skip StartCig in
+                                       // UpgradePathToCis. Path uses regular
+                                       // scheduler at reduced CI with budget-
+                                       // isolated slots.
 static uint32_t g_tcPostRouteCi = 0;  // HWY-MODPORT: per-link post-route CI in
                                        // 1.25 ms units. 0 = disabled (default,
                                        // preserves byte-identity). When >0 AND
@@ -503,6 +507,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     // non-path scheduler to land slots at the same step.
     s_ble.maxConn           = (g_maxPeers > 0) ? g_maxPeers : 4u;
     s_ble.biriBiri          = g_tcBiribiri;
+    s_ble.noCig             = g_tcNoCig;
     s_ble.postRouteCiUnits  = g_tcPostRouteCi;
     s_ble.bgCiMult          = 0.0;
 
@@ -637,6 +642,7 @@ static void PrintRtcResults(const std::string& label)
     std::cout << "\n=== RTC RESULTS: " << label << " ===\n";
     std::cout << "  PHY=" << phyName << "  CI=" << (g_tcCi * 1.25) << "ms"
               << "  noise=" << g_tcNoise << "  biribiri=" << g_tcBiribiri
+              << "  noCig=" << g_tcNoCig
               << "  clm=" << g_tcClm << "\n";
 
     if (g_enableVideo || g_enableIdr) {
@@ -1216,6 +1222,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("ci",       "CI in 1.25ms units",        g_tcCi);
     cmd.AddValue("noise",    "Enable PHY noise",          g_tcNoise);
     cmd.AddValue("biribiri", "Enable pipeline path upgrade", g_tcBiribiri);
+    cmd.AddValue("noCig",   "Skip CIG in UpgradePathToCis (path uses regular scheduler)", g_tcNoCig);
     cmd.AddValue("postRouteCi", "HWY-MODPORT: per-link post-route CI in 1.25ms units (0=disabled). Highway fires only when biribiri=true AND postRouteCi>0.", g_tcPostRouteCi);
     cmd.AddValue("clm",      "CLM max flows",             g_tcClm);
     cmd.AddValue("run",      "Run variant A or B",        g_tcRun);
