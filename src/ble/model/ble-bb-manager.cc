@@ -597,6 +597,26 @@ BleDiagEnabled ()
       NS_LOG_WARN ("There is no link to a device with address " << address);
       return nullptr;
     }
+
+  std::vector<Ptr<BleLinkManager>>
+    BleBBManager::GetLinkManagersTo (Mac16Address address) const
+    {
+      std::vector<Ptr<BleLinkManager>> result;
+      for (auto& lm : m_linkManagers)
+      {
+        Ptr<BleLink> link = lm->GetAssociatedLink ();
+        if (link->GetLinkType () == BleLink::LinkType::BROADCAST) continue;
+        for (auto& bbm : link->GetLinkedDevices ())
+        {
+          if (bbm->GetNetDevice ()->GetAddress16 () == address)
+          {
+            result.push_back (lm);
+            break;
+          }
+        }
+      }
+      return result;
+    }
   
 
   Ptr<BleLink>

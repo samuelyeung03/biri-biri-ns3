@@ -112,6 +112,10 @@ namespace ns3 {
       const std::list<Ptr<BleLinkManager>>& GetAllLinkManagers () const
       { return m_linkManagers; }
 
+      // Returns all non-broadcast LMs connected to a specific peer address.
+      // Used by DUAL-PIPE to find both forward-path LMs to a downstream peer.
+      std::vector<Ptr<BleLinkManager>> GetLinkManagersTo (Mac16Address address) const;
+
       // Returns the minimum time remaining before any MASTER-role link manager
       // (other than `exclude`) fires its next connection event.  Returns
       // Time::Max() when there are no other master LMs, or when the next CE

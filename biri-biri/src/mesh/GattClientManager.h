@@ -233,6 +233,53 @@ public:
 
     void SetLinkRange(double r) { m_linkRange = r; }
 
+    // DUAL-PIPE: creates a second ACL connection to an already-connected peer,
+    // bypassing TryConnect's LinkExists + m_attempted guards. The new link is
+    // created at the same CI/slot parameters. Returns the master-side LM of
+    // the new link (or nullptr if peerId is not already connected).
+    ns3::Ptr<ns3::BleLinkManager> CreateDualPipeLink(uint32_t peerId)
+    {
+        using namespace ns3;
+        auto it = m_peerAddrMap.find(peerId);
+        if (it == m_peerAddrMap.end()) return nullptr;  // must be already connected
+
+        const Mac16Address& peerAddr = it->second;
+        auto myBbm = DynamicCast<BleNetDevice>(
+                         m_bleDevices->Get(m_selfId))->GetBBManager();
+
+        // Create a second link at slot 0 — this LM will be immediately
+        // CIG-managed, so the slot scheduler assignment is vestigial.
+        auto peerBbm = DynamicCast<BleNetDevice>(
+                           m_bleDevices->Get(peerId))->GetBBManager();
+        myBbm->CreateLinkScheduled(peerBbm,
+                                   BleLinkManager::Role::MASTER_ROLE,
+                                   true, 0, m_ble.connIntervalUnits);
+
+        // The new LM is the LAST one matching peerAddr (we just appended it).
+        auto lms = myBbm->GetLinkManagersTo(peerAddr);
+        Ptr<BleLinkManager> newLm = lms.empty() ? nullptr : lms.back();
+        if (newLm) {
+            newLm->SetConnSupervisionTimeout(
+                Seconds(m_ble.supervisionTimeoutSec));
+            newLm->SetTransmitWindowSize(
+                MicroSeconds(static_cast<uint64_t>(m_ble.txWindowMs * 1000.0)));
+        }
+
+        // Set slave-side parameters too.
+        Mac16Address selfAddr = Mac16Address::ConvertFrom(
+            m_bleDevices->Get(m_selfId)->GetAddress());
+        auto slaveLms = peerBbm->GetLinkManagersTo(selfAddr);
+        Ptr<BleLinkManager> slaveLm = slaveLms.empty() ? nullptr : slaveLms.back();
+        if (slaveLm) {
+            slaveLm->SetConnSupervisionTimeout(
+                Seconds(m_ble.supervisionTimeoutSec));
+            slaveLm->SetTransmitWindowSize(
+                MicroSeconds(static_cast<uint64_t>(m_ble.txWindowMs * 1000.0)));
+        }
+
+        return newLm;
+    }
+
     // Update CI and TX-window offset on the link to peerId.
     // Mirrors real BLE: master sends LL_CONNECTION_UPDATE_IND via HCI, slave
     // receives it and applies the same parameters.
