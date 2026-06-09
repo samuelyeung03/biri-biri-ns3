@@ -118,6 +118,10 @@ namespace ns3 {
       // already lies in the past (shouldn't normally happen).
       Time GetMinTimeUntilNextMasterCe (Ptr<BleLinkManager> exclude);
 
+      // Returns the minimum time until any non-CIG MASTER-role link manager fires
+      // its next CE.  Used by adaptive CIG windowing to decide narrow vs wide.
+      Time GetMinTimeUntilNextNonCigCe ();
+
       // Returns the staggered TX-window offset for triggerLm (always 0 = slot 0).
       // Called from UpdateConnInterval before the pending update is stored.
       Time ComputeStaggerOffset (Ptr<BleLinkManager> triggerLm, Time newCi);
@@ -230,6 +234,8 @@ namespace ns3 {
 
       // Process-global aggregate counter (survives Simulator::Destroy).
       inline static uint32_t s_bgMaintTotal = 0;
+      inline static uint32_t s_cigNarrowTotal = 0;  // adaptive CIG: fires that chose narrow window
+      inline static uint32_t s_cigWideTotal   = 0;  // adaptive CIG: fires that chose wide window
 
     private:
       // CIG state — supports multiple link pairs per BBM (relay nodes)

@@ -222,8 +222,10 @@ static void ResetRtcCounters()
     BlePhy::s_rxCount   = 0;
     // FRAME-ALIGN telemetry.
     g_frameAlignEmitCount = 0;
-    // BG-COALESCE telemetry.
+    // BG-COALESCE / adaptive CIG telemetry.
     BleBBManager::s_bgMaintTotal = 0;
+    BleBBManager::s_cigNarrowTotal = 0;
+    BleBBManager::s_cigWideTotal   = 0;
     // Round-18 CE duration telemetry: zero all counters.
     BleLinkManager::s_ceCigCount = 0;
     BleLinkManager::s_ceBgCount = 0;
@@ -747,10 +749,12 @@ static void PrintRtcResults(const std::string& label)
                   << " video_interval_us=" << VIDEO_INTERVAL.GetMicroSeconds()
                   << " video_pkt_sz=" << VIDEO_PKT_SZ;
     }
-    // BG-COALESCE telemetry: aggregate bg maintenance fires (static counter).
+    // BG-COALESCE / adaptive CIG telemetry.
     if (g_bgCoalesceM > 0) {
         std::cout << " bgCoalesce=" << g_bgCoalesceM
-                  << " bg_maint_fires=" << BleBBManager::s_bgMaintTotal;
+                  << " bg_maint_fires=" << BleBBManager::s_bgMaintTotal
+                  << " cig_narrow=" << BleBBManager::s_cigNarrowTotal
+                  << " cig_wide=" << BleBBManager::s_cigWideTotal;
     }
     // Round-18 CE duration telemetry.
     {

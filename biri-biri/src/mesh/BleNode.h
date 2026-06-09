@@ -333,11 +333,10 @@ public:
 
         Time isoInterval = MicroSeconds(ciUnits * 1250);
         uint64_t ciUs = static_cast<uint64_t>(ciUnits) * 1250ULL;
-        // BG-COALESCE + CIS-WIDE: when bgCoalesceM > 0 bg is confined to
-        // maintenance windows, so CIG can use the full CI minus guard.
-        uint64_t cisWindowUs = (m_ble.bgCoalesceM > 0)
-                             ? (ciUs - 250)
-                             : (ciUs / 2 - 250);
+        // Adaptive CIG windowing: initial window is always narrow (ciUs/2 - 250).
+        // CigFireEntry dynamically widens to (ciUs - 250) per-fire when no bg CE
+        // is imminent. The static cisWindowUs here is just the safe default.
+        uint64_t cisWindowUs = ciUs / 2 - 250;
         uint64_t subOffsetUs =
             static_cast<uint64_t>(m_ble.txWindowMs * 1000) + 250;
         if (subOffsetUs > ciUs / 2) subOffsetUs = 250;

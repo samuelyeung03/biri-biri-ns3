@@ -393,6 +393,25 @@ BleDiagEnabled ()
     }
 
   Time
+    BleBBManager::GetMinTimeUntilNextNonCigCe ()
+    {
+      Time now = Simulator::Now ();
+      Time minRemaining = Time::Max ();
+      for (auto& lm : m_linkManagers)
+      {
+        if (lm->IsCigManaged ()) continue;
+        if (lm->GetExpectedRole () != BleLinkManager::MASTER_ROLE) continue;
+        Time lastWin = lm->GetLastTransmitWindowTime ();
+        if (lastWin == Time::Min ()) continue;
+        Time nextCe = lastWin + lm->GetConnInterval ();
+        Time remaining = nextCe - now;
+        if (remaining > Seconds (0) && remaining < minRemaining)
+          minRemaining = remaining;
+      }
+      return minRemaining;
+    }
+
+  Time
     BleBBManager::ComputeStaggerOffset (Ptr<BleLinkManager> triggerLm,
                                         Time newCi)
     {
@@ -724,13 +743,22 @@ BleDiagEnabled ()
       // Schedule next fire unconditionally (CIG stays active even on maintenance)
       e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
 
-      // BG-COALESCE: every M-th fire is a bg-maintenance window (skip CIG data).
-      // Only the first CIG entry triggers the maintenance to avoid double-firing
-      // on relay nodes with multiple CIG pairs.
+      // Adaptive CIG windowing: when bgCoalesceM > 0, choose narrow or wide
+      // cisWindow based on proximity of the next non-CIG master CE.
+      // Narrow (ciUs/2 - 250) leaves room for bg; wide (ciUs - 250) maximizes PDU drain.
       m_cigFireCount++;
-      if (m_bgCoalesceM > 0 && idx == 0 && (m_cigFireCount % m_bgCoalesceM == 0)) {
-        BgMaintenanceFire ();
-        return;
+      if (m_bgCoalesceM > 0) {
+        uint64_t ciUs = static_cast<uint64_t>(e.isoInterval.GetMicroSeconds ());
+        Time wideWindow  = MicroSeconds (ciUs - 250);
+        Time narrowWindow = MicroSeconds (ciUs / 2 - 250);
+        Time nextBg = GetMinTimeUntilNextNonCigCe ();
+        Time cisWindow = (nextBg <= wideWindow) ? narrowWindow : wideWindow;
+        e.masterLm->SetTransmitWindowSize (cisWindow);
+        e.slaveLm->SetTransmitWindowSize (cisWindow);
+        if (nextBg <= wideWindow)
+          s_cigNarrowTotal++;
+        else
+          s_cigWideTotal++;
       }
 
       // Flush pending relay packets so they're in LM queues before CE fires
