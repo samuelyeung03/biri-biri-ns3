@@ -1219,6 +1219,19 @@ int main(int argc, char* argv[])
     // override VIDEO_INTERVAL to match the path-CE period so that each CE
     // carries exactly N video PDUs (N depends on CE window and strictCeWindow).
     // VIDEO_PKT_SZ = per-PDU payload = totalBytesPerEmit / pdusPerCe.
+    //
+    // Key constraint: each PDU must NOT trigger L2CAP fragmentation.
+    // On-wire: VIDEO_PKT_SZ + gattOverhead(7) + AODV(26) + type(1) + MAC(8)
+    //        = VIDEO_PKT_SZ + 42 <= MAX_PDU_PAYLOAD (251)
+    // => max VIDEO_PKT_SZ = 209B (unfragmented)
+    //
+    // PDU round-trip (2M PHY): TX + T_IFS + ACK + T_IFS
+    //   TX = (onWire + phyOverhead) * 8 / 2e6 where onWire = VIDEO_PKT_SZ+42,
+    //        phyOverhead = 11B (preamble+AA+LL_hdr+CRC for 2M)
+    //   ACK = (8 + 11) * 8 / 2e6 = 76us (empty PDU with MAC header)
+    //   T_IFS = 150us
+    //   => RT_us = (VIDEO_PKT_SZ + 42 + 11) * 4 + 150 + 76 + 150
+    //            = (VIDEO_PKT_SZ + 53) * 4 + 376
     if (g_frameAlign == "on") {
         if (g_tcPostRouteCi == 0 || g_videoKbps == 0) {
             std::cerr << "--frameAlign=on requires --postRouteCi>0 AND --videoKbps>0\n";
@@ -1226,41 +1239,51 @@ int main(int argc, char* argv[])
         }
         uint32_t pathCiUs = g_tcPostRouteCi * 1250u; // path CI in microseconds
         VIDEO_INTERVAL = MicroSeconds(pathCiUs);
-        uint32_t emitsPerSec = 1000000u / pathCiUs;  // e.g. 7500us → 133 emits/s
+        uint32_t emitsPerSec = 1000000u / pathCiUs;  // e.g. 7500us -> 133 emits/s
         uint32_t totalBytesPerEmit = (g_videoKbps * 1000u / 8u + emitsPerSec - 1u) / emitsPerSec;
 
-        // Compute how many PDUs fit in one CE window. On 2M PHY, PDU RT
-        // (TX + T_IFS + ACK) for payload P: ~(44 + P*4 + 150 + 80) us =
-        // P*4 + 274 us. For 244B: 244*4+274 = 1250us (approx; sim uses ~1392).
-        // Use conservative estimate: pduRtUs = payload*4 + 300 (covers IFS+ACK).
-        uint32_t ceWindowUs = static_cast<uint32_t>(s_ble.txWindowMs * 1000.0);
-        // With strict CE window, effective window is reduced by 1200us threshold
-        // (we can't START a PDU if remaining < 1200us after previous completes).
-        // Model: iteratively subtract pduRt until remainder < threshold.
-        uint32_t maxPayloadPerPdu = 244u; // BLE LE Data max payload (2M)
-        uint32_t pduRtUs = maxPayloadPerPdu * 4u + 300u; // ~1276us at 244B
+        // Note: s_ble.txWindowMs is set in CommonSetup() which runs AFTER this
+        // block, so derive ceWindowUs from g_phyMode directly.
+        uint32_t ceWindowUs = (g_phyMode == 2) ? 3600u : 4500u;
+        constexpr uint32_t ROUTING_OVERHEAD = 42u; // gatt(7)+AODV(26)+type(1)+MAC(8)
+        constexpr uint32_t MAX_UNFRAG_VIDEO = 251u - ROUTING_OVERHEAD; // 209B
         uint32_t threshold = (g_strictCeWindow == "on") ? 1200u : 0u;
-        uint32_t pdus = 0;
-        uint32_t usedUs = 0;
-        while (true) {
-            uint32_t remaining = ceWindowUs - usedUs;
-            if (remaining < threshold + pduRtUs) break; // can't fit another
-            usedUs += pduRtUs;
-            pdus++;
-        }
-        if (pdus == 0) pdus = 1; // safety: at least 1 PDU
-        g_frameAlignPdusPerCe = pdus;
 
-        // Size each PDU: total bytes per emit / pdus per CE
-        VIDEO_PKT_SZ = (totalBytesPerEmit + pdus - 1u) / pdus;
-        if (VIDEO_PKT_SZ > maxPayloadPerPdu) VIDEO_PKT_SZ = maxPayloadPerPdu;
+        // Determine pdusPerCe: start from what the target rate demands, verify fit.
+        uint32_t needPdus = (totalBytesPerEmit + MAX_UNFRAG_VIDEO - 1u) / MAX_UNFRAG_VIDEO;
+        if (needPdus < 1) needPdus = 1;
+        // Size each PDU
+        uint32_t perPduPayload = (totalBytesPerEmit + needPdus - 1u) / needPdus;
+        if (perPduPayload > MAX_UNFRAG_VIDEO) perPduPayload = MAX_UNFRAG_VIDEO;
+        // Compute per-PDU RT
+        uint32_t pduRtUs = (perPduPayload + 53u) * 4u + 376u;
+        // Verify these PDUs fit in CE window
+        uint32_t usedUs = 0;
+        uint32_t fitPdus = 0;
+        for (uint32_t i = 0; i < needPdus; i++) {
+            if (usedUs + pduRtUs > ceWindowUs) break; // doesn't fit
+            usedUs += pduRtUs;
+            fitPdus++;
+            if (ceWindowUs - usedUs < threshold) break; // strict: can't start next
+        }
+        if (fitPdus == 0) fitPdus = 1;
+        g_frameAlignPdusPerCe = fitPdus;
+        VIDEO_PKT_SZ = perPduPayload;
         VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+        uint32_t effectiveKbps = fitPdus * perPduPayload * 8u * emitsPerSec / 1000u;
         std::cout << "[FRAME-ALIGN] pdusPerCe=" << g_frameAlignPdusPerCe
                   << " VIDEO_PKT_SZ=" << VIDEO_PKT_SZ
                   << " totalBytesPerEmit=" << totalBytesPerEmit
-                  << " ceWindowUs=" << ceWindowUs
+                  << " needPdus=" << needPdus
                   << " pduRtUs=" << pduRtUs
+                  << " ceWindowUs=" << ceWindowUs
+                  << " effectiveKbps=" << effectiveKbps
                   << " strictCeWindow=" << g_strictCeWindow << "\n";
+        if (fitPdus < needPdus) {
+            std::cerr << "[FRAME-ALIGN] WARNING: only " << fitPdus << "/" << needPdus
+                      << " PDUs fit in CE window. Effective rate " << effectiveKbps
+                      << " kbps < target " << g_videoKbps << " kbps\n";
+        }
     }
 
     if (g_videoAlign != "off" && g_videoAlign != "firstHop") {
