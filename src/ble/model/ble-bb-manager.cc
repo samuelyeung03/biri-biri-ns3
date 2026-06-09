@@ -788,6 +788,22 @@ BleDiagEnabled ()
       if (!m_cigEntries.empty ()) CigRetryEntry (0);
     }
 
+  Time
+    BleBBManager::GetNextCigFireTime (const BleLinkManager* lm) const
+    {
+      for (const auto& e : m_cigEntries)
+        {
+          if (PeekPointer (e.masterLm) == lm || PeekPointer (e.slaveLm) == lm)
+            {
+              if (e.timer.IsPending ())
+                return Simulator::Now () + Simulator::GetDelayLeft (e.timer);
+              // Timer not pending (shouldn't happen in steady state) — fall back
+              return Time (0);
+            }
+        }
+      return Time (0);
+    }
+
    void
      BleBBManager::HandlePacket()
      {

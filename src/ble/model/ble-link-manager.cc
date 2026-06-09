@@ -751,10 +751,16 @@ namespace ns3 {
     BleLinkManager::GetNextCeAnchor (void) const
     {
       // Read-only accessor: surfaces the absolute fire time of the pending
-      // CE event. Used by app-layer source-pacing policies (AAS) to align
+      // CE event. Used by app-layer source-pacing policies (AAS/AVS) to align
       // emission to the upcoming source-to-relay1 CE anchor.
-      // Returns Time(0) when no event is pending (Simulator::GetDelayLeft
-      // returns zero for non-running events per simulator.h).
+      // Returns Time(0) when no event is pending.
+
+      // For CIG-managed LMs, m_nextWindow is never scheduled (PrepareNext-
+      // TransmitWindow is suppressed). Query the BBManager's CIG entry timer
+      // instead — it holds the next periodic CIG fire time for this LM.
+      if (m_cigManaged && m_bbManager)
+        return m_bbManager->GetNextCigFireTime (this);
+
       if (!m_nextWindow.IsPending()) return Time (0);
       return Simulator::Now () + Simulator::GetDelayLeft (m_nextWindow);
     }

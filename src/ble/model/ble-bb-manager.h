@@ -189,6 +189,12 @@ namespace ns3 {
       // Useful for diagnosing background-GATT phase collisions with CIS.
       uint32_t GetCigBusyMissCount () const { return m_cigBusyMissCount; }
 
+      // Returns the absolute time of the next CIG fire for the given LM.
+      // Used by GetNextCeAnchor() on CIG-managed LMs to surface anchor
+      // timing that AVS/AAS source-pacing can synchronize to.
+      // Returns Time(0) if the LM is not in any CIG entry.
+      Time GetNextCigFireTime (const BleLinkManager* lm) const;
+
       // ---------------------------------------------------------------
       // Superframe scheduler — time-partitions the radio into a
       // maintenance window (non-path links, 1 CE each) followed by a
