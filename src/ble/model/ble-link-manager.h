@@ -78,6 +78,12 @@ namespace ns3 {
       static TypeId GetTypeId (void);
       static void PrintCeDiag();
 
+      // Strict CE window termination: when true, terminate the CE if the
+      // remaining time is less than one full PDU round-trip (~1200us) BEFORE
+      // starting the next exchange. Prevents the last PDU from overshooting
+      // the window. Default false preserves legacy behavior.
+      inline static bool s_strictCeWindow = false;
+
       void SetState(State state);
       State GetState();
 

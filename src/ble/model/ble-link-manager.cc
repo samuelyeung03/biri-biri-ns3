@@ -1082,6 +1082,14 @@ namespace ns3 {
            // Extend by one PDU round-trip, but cap total CE at txWindow.
            Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
            Time remaining = GetTransmitWindowSize () - elapsed;
+           // STRICT CE WINDOW: pre-check whether a full PDU round-trip
+           // (~1200us at 244B payload on 2M PHY) fits in remaining time.
+           // Prevents the last PDU from overshooting the window boundary.
+           if (s_strictCeWindow && remaining < MicroSeconds (1200))
+           {
+             this->GetBBManager()->SetActiveLinkManager(0);
+             return;
+           }
            slotTime = std::min (MicroSeconds (1500), remaining);
            if (slotTime <= MicroSeconds (0))
            {

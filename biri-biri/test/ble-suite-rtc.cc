@@ -154,6 +154,13 @@ static uint32_t g_maxPeers  = 0;
 //           maintain videoKbps at that emit rate.
 static std::string g_frameAlign = "off";
 static uint64_t g_frameAlignEmitCount = 0;
+// STRICT CE WINDOW (H-2026-06-09): when "on", BleLinkManager terminates the
+// CE if remaining time < 1200us (one full PDU RT at 244B/2M). Prevents
+// window overshoot. Default "off" preserves legacy 3-PDU/CE at 200B.
+static std::string g_strictCeWindow = "off";
+// FRAME-ALIGN multi-PDU: how many PDUs to emit per VideoTick. Computed at
+// setup based on CE window size, payload, and strictCeWindow setting.
+static uint32_t g_frameAlignPdusPerCe = 1;
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
@@ -262,10 +269,16 @@ static void VideoTick()
     // how individual fire times are shifted within their codec window.
     if (g_videoNextNominal == Time(0)) g_videoNextNominal = Simulator::Now();
 
-    Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
-    SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
-    if (g_frameAlign == "on") ++g_frameAlignEmitCount;
+    // FRAME-ALIGN multi-PDU: emit g_frameAlignPdusPerCe packets per tick.
+    // Each PDU is VIDEO_PKT_SZ bytes. When frameAlign=off, pdusPerCe=1
+    // so this loop runs once (byte-identical to legacy single-emit).
+    uint32_t numPdus = (g_frameAlign == "on") ? g_frameAlignPdusPerCe : 1u;
+    for (uint32_t i = 0; i < numPdus; i++) {
+        Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
+        SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
+    }
+    if (g_frameAlign == "on") g_frameAlignEmitCount += numPdus;
 
     g_videoNextNominal += VIDEO_INTERVAL;
     Time nextFire = g_videoNextNominal;
@@ -1171,6 +1184,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
     cmd.AddValue("frameAlign","FRAME-ALIGN: off | on. When on, VIDEO_INTERVAL = postRouteCi period, 1 PDU per CE.", g_frameAlign);
+    cmd.AddValue("strictCeWindow","Strict CE window: off | on. When on, terminate CE if <1200us remains (prevents window overshoot).", g_strictCeWindow);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1203,8 +1217,8 @@ int main(int argc, char* argv[])
 
     // FRAME-ALIGN (H-2026-06-09): when on AND postRouteCi>0 AND videoKbps>0,
     // override VIDEO_INTERVAL to match the path-CE period so that each CE
-    // carries exactly 1 video PDU — eliminating burst accumulation by
-    // construction. VIDEO_PKT_SZ = totalBytesPerSec / emitsPerSec.
+    // carries exactly N video PDUs (N depends on CE window and strictCeWindow).
+    // VIDEO_PKT_SZ = per-PDU payload = totalBytesPerEmit / pdusPerCe.
     if (g_frameAlign == "on") {
         if (g_tcPostRouteCi == 0 || g_videoKbps == 0) {
             std::cerr << "--frameAlign=on requires --postRouteCi>0 AND --videoKbps>0\n";
@@ -1213,8 +1227,40 @@ int main(int argc, char* argv[])
         uint32_t pathCiUs = g_tcPostRouteCi * 1250u; // path CI in microseconds
         VIDEO_INTERVAL = MicroSeconds(pathCiUs);
         uint32_t emitsPerSec = 1000000u / pathCiUs;  // e.g. 7500us → 133 emits/s
-        VIDEO_PKT_SZ = (g_videoKbps * 1000u / 8u + emitsPerSec - 1u) / emitsPerSec;
+        uint32_t totalBytesPerEmit = (g_videoKbps * 1000u / 8u + emitsPerSec - 1u) / emitsPerSec;
+
+        // Compute how many PDUs fit in one CE window. On 2M PHY, PDU RT
+        // (TX + T_IFS + ACK) for payload P: ~(44 + P*4 + 150 + 80) us =
+        // P*4 + 274 us. For 244B: 244*4+274 = 1250us (approx; sim uses ~1392).
+        // Use conservative estimate: pduRtUs = payload*4 + 300 (covers IFS+ACK).
+        uint32_t ceWindowUs = static_cast<uint32_t>(s_ble.txWindowMs * 1000.0);
+        // With strict CE window, effective window is reduced by 1200us threshold
+        // (we can't START a PDU if remaining < 1200us after previous completes).
+        // Model: iteratively subtract pduRt until remainder < threshold.
+        uint32_t maxPayloadPerPdu = 244u; // BLE LE Data max payload (2M)
+        uint32_t pduRtUs = maxPayloadPerPdu * 4u + 300u; // ~1276us at 244B
+        uint32_t threshold = (g_strictCeWindow == "on") ? 1200u : 0u;
+        uint32_t pdus = 0;
+        uint32_t usedUs = 0;
+        while (true) {
+            uint32_t remaining = ceWindowUs - usedUs;
+            if (remaining < threshold + pduRtUs) break; // can't fit another
+            usedUs += pduRtUs;
+            pdus++;
+        }
+        if (pdus == 0) pdus = 1; // safety: at least 1 PDU
+        g_frameAlignPdusPerCe = pdus;
+
+        // Size each PDU: total bytes per emit / pdus per CE
+        VIDEO_PKT_SZ = (totalBytesPerEmit + pdus - 1u) / pdus;
+        if (VIDEO_PKT_SZ > maxPayloadPerPdu) VIDEO_PKT_SZ = maxPayloadPerPdu;
         VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+        std::cout << "[FRAME-ALIGN] pdusPerCe=" << g_frameAlignPdusPerCe
+                  << " VIDEO_PKT_SZ=" << VIDEO_PKT_SZ
+                  << " totalBytesPerEmit=" << totalBytesPerEmit
+                  << " ceWindowUs=" << ceWindowUs
+                  << " pduRtUs=" << pduRtUs
+                  << " strictCeWindow=" << g_strictCeWindow << "\n";
     }
 
     if (g_videoAlign != "off" && g_videoAlign != "firstHop") {
@@ -1227,6 +1273,13 @@ int main(int argc, char* argv[])
                   << "' (valid: off | on)\n";
         return 1;
     }
+    if (g_strictCeWindow != "off" && g_strictCeWindow != "on") {
+        std::cerr << "Invalid --strictCeWindow='" << g_strictCeWindow
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    // Wire strictCeWindow flag to the BLE link-layer static.
+    BleLinkManager::s_strictCeWindow = (g_strictCeWindow == "on");
 
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
@@ -1239,7 +1292,8 @@ int main(int argc, char* argv[])
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
               << " videoAlign=" << g_videoAlign
-              << " frameAlign=" << g_frameAlign << "\n";
+              << " frameAlign=" << g_frameAlign
+              << " strictCeWindow=" << g_strictCeWindow << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
