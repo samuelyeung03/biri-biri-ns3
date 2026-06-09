@@ -66,6 +66,11 @@ struct BleConfig
     // postRouteCi=6).
     uint32_t bgCoalesceM           = 0;
 
+    // PDUs per CE needed by source (from FRAME-ALIGN). Adaptive CIG only
+    // widens when > 1 (multi-PDU drain needed). At 1 PDU/CE (e.g., V175),
+    // narrow window is sufficient and avoids airtime waste.
+    uint32_t frameAlignPdus        = 1;
+
     // ── Capacity Load Metric (CLM) ──────────────────────────────────────
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.

@@ -746,8 +746,10 @@ BleDiagEnabled ()
       // Adaptive CIG windowing: when bgCoalesceM > 0, choose narrow or wide
       // cisWindow based on proximity of the next non-CIG master CE.
       // Narrow (ciUs/2 - 250) leaves room for bg; wide (ciUs - 250) maximizes PDU drain.
+      // Only widen when multi-PDU/CE is needed (frameAlignPdus > 1); at single-PDU
+      // rates (e.g., V175) narrow is sufficient and avoids wasting airtime.
       m_cigFireCount++;
-      if (m_bgCoalesceM > 0) {
+      if (m_bgCoalesceM > 0 && m_frameAlignPdus > 1) {
         uint64_t ciUs = static_cast<uint64_t>(e.isoInterval.GetMicroSeconds ());
         Time wideWindow  = MicroSeconds (ciUs - 250);
         Time narrowWindow = MicroSeconds (ciUs / 2 - 250);

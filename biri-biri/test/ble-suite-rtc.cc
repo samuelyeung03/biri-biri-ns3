@@ -515,6 +515,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ble.noCig             = g_tcNoCig;
     s_ble.postRouteCiUnits  = g_tcPostRouteCi;
     s_ble.bgCoalesceM       = g_bgCoalesceM;
+    s_ble.frameAlignPdus    = g_frameAlignPdusPerCe;
     s_ble.bgCiMult          = 0.0;
 
     s_sim.nNodes        = nNodes;
