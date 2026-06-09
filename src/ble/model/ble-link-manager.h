@@ -78,6 +78,14 @@ namespace ns3 {
       static TypeId GetTypeId (void);
       static void PrintCeDiag();
 
+      // ── RACAD-AUDIO (round 12): class-aware drain-first ─────────────
+      // Process-static gate set before InstallBleNodes; latched per-LM in ctor.
+      static void SetRacadAudioEnabled(bool v) { s_racadAudioEnabled = v; }
+      static bool GetRacadAudioEnabled()       { return s_racadAudioEnabled; }
+      // Aggregate counter: increments each time audio class dequeues ahead of
+      // video/bulk inside DequeueNextForTx.
+      inline static uint64_t s_racadAudioDrains = 0;
+
       void SetState(State state);
       State GetState();
 
@@ -361,6 +369,9 @@ namespace ns3 {
       uint32_t m_cePduCount = 0;
       bool m_linkDropDone = false;          // guard against double DropLink execution
       Callback<void, Ptr<BleLinkManager>> m_linkDropCallback;
+
+      // ── RACAD-AUDIO (round 12) ─────────────────────────────────────────
+      inline static bool s_racadAudioEnabled = false;
   };
 }
 #endif /* BLE_LINK_MANAGER_H */

@@ -146,6 +146,11 @@ static uint32_t g_seed = 1;
 static uint32_t g_videoKbps = 0;
 static uint32_t g_audioKbps = 0;
 static uint32_t g_maxPeers  = 0;
+
+// RACAD-AUDIO (round 12): per-LM audio drain-first.
+//   off  — legacy single-FIFO (byte-identical).
+//   on   — per-LM TX FIFO split; audio drains first uncapped.
+static std::string g_racadAudio = "off";
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
@@ -1133,6 +1138,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("maxPeers", "Round-9: per-node BLE peer cap on TC25/TC27 (0=legacy: TC25=5, TC27=4).", g_maxPeers);
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
+    cmd.AddValue("racadAudio","RACAD-AUDIO: per-LM audio drain-first: off | on", g_racadAudio);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1168,6 +1174,17 @@ int main(int argc, char* argv[])
                   << "' (valid: off | firstHop)\n";
         return 1;
     }
+    if (g_racadAudio != "off" && g_racadAudio != "on") {
+        std::cerr << "Invalid --racadAudio='" << g_racadAudio
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    // RACAD-AUDIO: propagate to BleConfig + BleLinkManager static BEFORE
+    // InstallBleNodes so each LM constructor can latch the flag.
+    if (g_racadAudio == "on") {
+        s_ble.racadAudio = true;
+        BleLinkManager::SetRacadAudioEnabled(true);
+    }
 
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
@@ -1179,7 +1196,8 @@ int main(int argc, char* argv[])
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
-              << " videoAlign=" << g_videoAlign << "\n";
+              << " videoAlign=" << g_videoAlign
+              << " racadAudio=" << g_racadAudio << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
