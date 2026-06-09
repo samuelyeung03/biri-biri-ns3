@@ -249,11 +249,6 @@ static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
         g_pingRx++; g_pingOwdSumUs += owdUs;
         // AIMD-RATE: react to ping OWD when aimdRate is active
         if (g_aimdRate == "on" && g_currentRateKbps > 0) {
-            // Lazy-init time-weighted tracking on first ping delivery
-            if (g_aimdLastChangeUs == 0) {
-                g_aimdLastChangeUs = static_cast<uint64_t>(
-                    ns3::Simulator::Now().GetMicroSeconds());
-            }
             uint64_t owdMs = owdUs / 1000u;
             if (owdMs > g_aimdHighMs) {
                 // Multiplicative decrease
@@ -1372,6 +1367,9 @@ int main(int argc, char* argv[])
     // delivery hook — must be >0 for the logic to fire.
     if (g_aimdRate == "on") {
         g_currentRateKbps = g_videoKbps;
+        // Seed the time-weighted average from data start (not lazy on first ping)
+        // so the integral correctly covers the full data-producing interval.
+        g_aimdLastChangeUs = static_cast<uint64_t>(s_dataStartTime * 1e6);
     }
 
     Simulator::Stop(Seconds(s_simTime + 0.5));
