@@ -118,6 +118,12 @@ namespace ns3 {
       // already lies in the past (shouldn't normally happen).
       Time GetMinTimeUntilNextMasterCe (Ptr<BleLinkManager> exclude);
 
+      // Returns the minimum time remaining before ANY link manager (master or
+      // slave role, other than `exclude`) fires its next connection event.
+      // Used by MD-EXTEND to guard dynamic CE extension against overlap with
+      // any other connection's anchor on this node.
+      Time GetMinTimeUntilNextAnyCe (Ptr<BleLinkManager> exclude);
+
       // Returns the staggered TX-window offset for triggerLm (always 0 = slot 0).
       // Called from UpdateConnInterval before the pending update is stored.
       Time ComputeStaggerOffset (Ptr<BleLinkManager> triggerLm, Time newCi);

@@ -393,6 +393,27 @@ BleDiagEnabled ()
     }
 
   Time
+    BleBBManager::GetMinTimeUntilNextAnyCe (Ptr<BleLinkManager> exclude)
+    {
+      Time now = Simulator::Now ();
+      Time minRemaining = Time::Max ();
+      for (auto& lm : m_linkManagers)
+      {
+        if (lm == exclude) continue;
+        auto role = lm->GetExpectedRole ();
+        if (role != BleLinkManager::MASTER_ROLE &&
+            role != BleLinkManager::SLAVE_ROLE) continue;
+        Time lastWin = lm->GetLastTransmitWindowTime ();
+        if (lastWin == Time::Min ()) continue;
+        Time nextCe = lastWin + lm->GetConnInterval ();
+        Time remaining = nextCe - now;
+        if (remaining > Seconds (0) && remaining < minRemaining)
+          minRemaining = remaining;
+      }
+      return minRemaining;
+    }
+
+  Time
     BleBBManager::ComputeStaggerOffset (Ptr<BleLinkManager> triggerLm,
                                         Time newCi)
     {
