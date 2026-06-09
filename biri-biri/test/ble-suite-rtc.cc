@@ -1184,7 +1184,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
     cmd.AddValue("frameAlign","FRAME-ALIGN: off | on. When on, VIDEO_INTERVAL = postRouteCi period, 1 PDU per CE.", g_frameAlign);
-    cmd.AddValue("strictCeWindow","Strict CE window: off | on. When on, terminate CE if <1200us remains (prevents window overshoot).", g_strictCeWindow);
+    cmd.AddValue("strictCeWindow","Strict CE window: off | on. When on, terminate CE if <1392us remains (max PDU RT at DLE 251B 2M PHY).", g_strictCeWindow);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1247,7 +1247,7 @@ int main(int argc, char* argv[])
         uint32_t ceWindowUs = (g_phyMode == 2) ? 3600u : 4500u;
         constexpr uint32_t ROUTING_OVERHEAD = 42u; // gatt(7)+AODV(26)+type(1)+MAC(8)
         constexpr uint32_t MAX_UNFRAG_VIDEO = 251u - ROUTING_OVERHEAD; // 209B
-        uint32_t threshold = (g_strictCeWindow == "on") ? 1200u : 0u;
+        uint32_t threshold = (g_strictCeWindow == "on") ? 1392u : 0u;
 
         // Determine pdusPerCe: start from what the target rate demands, verify fit.
         uint32_t needPdus = (totalBytesPerEmit + MAX_UNFRAG_VIDEO - 1u) / MAX_UNFRAG_VIDEO;

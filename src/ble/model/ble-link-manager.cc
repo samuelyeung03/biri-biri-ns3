@@ -1082,10 +1082,13 @@ namespace ns3 {
            // Extend by one PDU round-trip, but cap total CE at txWindow.
            Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
            Time remaining = GetTransmitWindowSize () - elapsed;
-           // STRICT CE WINDOW: pre-check whether a full PDU round-trip
-           // (~1200us at 244B payload on 2M PHY) fits in remaining time.
-           // Prevents the last PDU from overshooting the window boundary.
-           if (s_strictCeWindow && remaining < MicroSeconds (1200))
+           // STRICT CE WINDOW: pre-check whether the MAX possible PDU
+           // round-trip (251B DLE payload on 2M PHY = 1392us) fits in
+           // remaining time.  Conservative: never starts a PDU that might
+           // overshoot.  Formula: TX(262B@2M)=1048us + T_IFS(150) +
+           // TX_ack(44us@2M) + T_IFS(150) = 1392us.
+           // Ref: ble-spec-constraints.md line 61.
+           if (s_strictCeWindow && remaining < MicroSeconds (1392))
            {
              this->GetBBManager()->SetActiveLinkManager(0);
              return;
