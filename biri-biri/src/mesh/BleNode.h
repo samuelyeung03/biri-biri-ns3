@@ -305,14 +305,40 @@ public:
             ++idx;
         }
     }
+    // ── DUAL-PIPE: create second forward-path ACL per hop ─────────────────
+    // Called from onPathInstall BEFORE UpgradePathToCis. Creates a second
+    // master-role ACL from path[k] to path[k+1] for each forward hop. The
+    // second LM will be CIS-managed by the extended UpgradePathToCis.
+    // Gated on m_ble.dualPipe. Telemetry: increments g_dualPipeLms.
+    void SetupDualPipeForward(const std::vector<uint32_t>& path)
+    {
+        using namespace ns3;
+        if (!m_ble.dualPipe) return;
+        if (path.size() < 2) return;
+
+        for (size_t k = 0; k + 1 < path.size(); ++k)
+        {
+            uint32_t from = path[k];
+            uint32_t to   = path[k + 1];
+
+            // Get the GattClientManager of the upstream node to create the link.
+            BleNode* fromNode = BleNode::GetInstance(from);
+            if (!fromNode) continue;
+            auto newLm = fromNode->m_connManager.GetClient().CreateDualPipeLink(to);
+            if (newLm) {
+                BleBBManager::s_dualPipeLmCount++;
+            }
+        }
+    }
+
     // ── Highway (CIS pipeline) install / teardown ────────────────────────
     // Mirrors legacy my-ble-test.cc:1735-1820 UpgradePathToCis. Installs
     // hop-staggered CIS sub-events along path so consecutive hops fire on
     // separate connection events within one ISO_Interval. Per-hop spec
     // invariants reproduced verbatim from legacy:
-    //   ciUnits      = postRouteCiUnits ?: connIntervalUnits  (≥6 floor)
+    //   ciUnits      = postRouteCiUnits ?: connIntervalUnits  (>=6 floor)
     //   cisWindowUs  = ciUs/2 - 250
-    //   subOffsetUs  = txWindowMs*1000 + 250  (clamped to ≥250 if > ciUs/2)
+    //   subOffsetUs  = txWindowMs*1000 + 250  (clamped to >=250 if > ciUs/2)
     //   hopSpacingUs = ciUs/numHops  (clamped to cisWindowUs + 250)
     // Idempotent via m_cisHopKeys: a directed hop already installed is
     // skipped on re-call. m_highwayPath caches the path keyed by dst so
@@ -387,6 +413,30 @@ public:
             masterLm->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
             slaveLm ->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
 
+            // DUAL-PIPE: if a second forward LM exists on this hop, install
+            // CIG on it too with a staggered anchor (cisWindow + 250us after
+            // the primary). The second LM was created by SetupDualPipeForward.
+            if (m_ble.dualPipe)
+            {
+                auto allFromLms = bbmFrom->GetLinkManagersTo(addrTo);
+                auto allToLms   = bbmTo->GetLinkManagersTo(addrFrom);
+                if (allFromLms.size() >= 2 && allToLms.size() >= 2)
+                {
+                    Ptr<BleLinkManager> lm2From = allFromLms[1];
+                    Ptr<BleLinkManager> lm2To   = allToLms[1];
+                    Ptr<BleLinkManager> master2, slave2;
+                    if (lm2From->GetExpectedRole() == BleLinkManager::MASTER_ROLE)
+                    { master2 = lm2From; slave2 = lm2To; }
+                    else
+                    { master2 = lm2To;   slave2 = lm2From; }
+
+                    Time anchor2 = anchorTime + MicroSeconds(cisWindowUs + 250);
+                    masterBbm->StartCig(master2, slave2, anchor2, isoInterval);
+                    master2->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
+                    slave2 ->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
+                }
+            }
+
             m_cisHopKeys.insert(hkey);
             m_cisHopMasterBbm[hkey] = masterBbm;
         }
@@ -429,7 +479,7 @@ public:
             }
             m_cisHopKeys.erase(hkey);
 
-            // Restore ACL tx-window on both endpoints.
+            // Restore ACL tx-window on both endpoints (all LMs, not just first).
             Mac16Address addrFrom = Mac16Address::ConvertFrom(
                 m_bleDevices->Get(from)->GetAddress());
             Mac16Address addrTo   = Mac16Address::ConvertFrom(
@@ -438,10 +488,10 @@ public:
                               m_bleDevices->Get(from))->GetBBManager();
             auto bbmTo   = DynamicCast<BleNetDevice>(
                               m_bleDevices->Get(to))->GetBBManager();
-            if (auto lmFrom = bbmFrom->GetLinkManager(addrTo))
-                lmFrom->SetTransmitWindowSize(MicroSeconds(aclTxWinUs));
-            if (auto lmTo   = bbmTo  ->GetLinkManager(addrFrom))
-                lmTo  ->SetTransmitWindowSize(MicroSeconds(aclTxWinUs));
+            for (auto& lm : bbmFrom->GetLinkManagersTo(addrTo))
+                lm->SetTransmitWindowSize(MicroSeconds(aclTxWinUs));
+            for (auto& lm : bbmTo->GetLinkManagersTo(addrFrom))
+                lm->SetTransmitWindowSize(MicroSeconds(aclTxWinUs));
         }
 
         m_highwayPath.erase(pIt);
@@ -558,6 +608,7 @@ public:
         // port byte-identity preserved.
         m_routingEngine->onPathInstall =
             [this](uint32_t /*dst*/, const std::vector<uint32_t>& path) {
+                SetupDualPipeForward(path);  // DUAL-PIPE: must precede CIS install
                 UpgradePathToCis(path);
             };
         m_routingEngine->onPathTeardown =

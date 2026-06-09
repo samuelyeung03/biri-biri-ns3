@@ -210,6 +210,7 @@ static void ResetRtcCounters()
     g_dualPipeLms = 0;
     g_dualPipeRR  = 0;
     BleBBManager::s_dualPipeRRCount = 0;
+    BleBBManager::s_dualPipeLmCount = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -696,7 +697,7 @@ static void PrintRtcResults(const std::string& label)
                   << " radio_rx_count=" << BlePhy::s_rxCount;
     }
     // DUAL-PIPE (H-2026-06-09): append dual-pipe telemetry.
-    std::cout << " dual_pipe_lms=" << g_dualPipeLms
+    std::cout << " dual_pipe_lms=" << BleBBManager::s_dualPipeLmCount
               << " dual_pipe_rr=" << BleBBManager::s_dualPipeRRCount;
     std::cout << "\n";
     std::cout << "===================\n";

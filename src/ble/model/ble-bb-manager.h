@@ -73,6 +73,9 @@ namespace ns3 {
       // Reset by test harness per-run; read for telemetry.
       inline static uint64_t s_dualPipeRRCount = 0;
 
+      // DUAL-PIPE: count of dual-pipe LMs successfully created.
+      inline static uint32_t s_dualPipeLmCount = 0;
+
       BlePhy::State GetPhyState ();
 
       Ptr<BlePhy> GetPhy ();
