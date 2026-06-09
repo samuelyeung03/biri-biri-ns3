@@ -105,6 +105,10 @@ static uint32_t g_tcPostRouteCi = 0;  // HWY-MODPORT: per-link post-route CI in
                                        // (CI-reduce TLV + CIS pipeline install)
                                        // fires on the engine-side discovery
                                        // commit.
+static uint32_t g_cisWideFactor = 1;   // CIS-WIDE: cisWindow multiplier.
+                                       // 1=legacy (ciUs/2 - 250), 2=full-CI
+                                       // (ciUs - 250). Default preserves byte-
+                                       // identity.
 static uint32_t g_tcClm      = 0;
 static std::string g_tcRun   = "A";
 static double   g_tcDistance = 10.0;
@@ -451,6 +455,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ble.maxConn           = (g_maxPeers > 0) ? g_maxPeers : 4u;
     s_ble.biriBiri          = g_tcBiribiri;
     s_ble.postRouteCiUnits  = g_tcPostRouteCi;
+    s_ble.cisWideFactor     = g_cisWideFactor;
     s_ble.bgCiMult          = 0.0;
 
     s_sim.nNodes        = nNodes;
@@ -584,7 +589,8 @@ static void PrintRtcResults(const std::string& label)
     std::cout << "\n=== RTC RESULTS: " << label << " ===\n";
     std::cout << "  PHY=" << phyName << "  CI=" << (g_tcCi * 1.25) << "ms"
               << "  noise=" << g_tcNoise << "  biribiri=" << g_tcBiribiri
-              << "  clm=" << g_tcClm << "\n";
+              << "  clm=" << g_tcClm
+              << "  cisWideFactor=" << g_cisWideFactor << "\n";
 
     if (g_enableVideo || g_enableIdr) {
         uint64_t videoTx = g_videoSeq;
@@ -661,6 +667,7 @@ static void PrintRtcResults(const std::string& label)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
               << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
               << " videoAlign=" << g_videoAlign
+              << " cisWideFactor=" << g_cisWideFactor
               << " rerr_emit=" << AodvNodeEngine::s_rerrEmittedTotal
               << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal
               << "\n";
@@ -1122,6 +1129,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("noise",    "Enable PHY noise",          g_tcNoise);
     cmd.AddValue("biribiri", "Enable pipeline path upgrade", g_tcBiribiri);
     cmd.AddValue("postRouteCi", "HWY-MODPORT: per-link post-route CI in 1.25ms units (0=disabled). Highway fires only when biribiri=true AND postRouteCi>0.", g_tcPostRouteCi);
+    cmd.AddValue("cisWideFactor", "CIS-WIDE: cisWindow multiplier (1=legacy half-CI, 2=full-CI-minus-guard).", g_cisWideFactor);
     cmd.AddValue("clm",      "CLM max flows",             g_tcClm);
     cmd.AddValue("run",      "Run variant A or B",        g_tcRun);
     cmd.AddValue("distance", "Node spacing (m)",          g_tcDistance);

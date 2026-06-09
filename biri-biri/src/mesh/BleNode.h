@@ -333,7 +333,12 @@ public:
 
         Time isoInterval = MicroSeconds(ciUnits * 1250);
         uint64_t ciUs = static_cast<uint64_t>(ciUnits) * 1250ULL;
-        uint64_t cisWindowUs = ciUs / 2 - 250;
+        // CIS-WIDE: at cisWideFactor>=2, use full-CI-minus-guard window
+        // (ciUs - 250) instead of legacy half-CI window (ciUs/2 - 250).
+        // This raises per-CE PDU budget from 2 to 5 at CI=7.5ms.
+        uint64_t cisWindowUs = (m_ble.cisWideFactor >= 2)
+                             ? (ciUs - 250)
+                             : (ciUs / 2 - 250);
         uint64_t subOffsetUs =
             static_cast<uint64_t>(m_ble.txWindowMs * 1000) + 250;
         if (subOffsetUs > ciUs / 2) subOffsetUs = 250;

@@ -57,6 +57,11 @@ struct BleConfig
     bool     biriBiri              = false;
     double   bgCiMult              = 2.0;
 
+    // CIS-WIDE: cisWindow multiplier for UpgradePathToCis.
+    // 1 = legacy half-CI window (ciUs/2 - 250).
+    // 2 = full-CI-minus-guard window (ciUs - 250), 5 PDU/CE at CI=7.5ms.
+    uint32_t cisWideFactor         = 1;
+
     // ── Capacity Load Metric (CLM) ──────────────────────────────────────
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.
