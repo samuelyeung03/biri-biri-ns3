@@ -35,6 +35,7 @@
 #include <ns3/ble-phy.h>
 #include <ns3/simulator.h>
 #include <ns3/multi-model-spectrum-channel.h>
+#include <deque>
 
 namespace ns3 {
 
@@ -231,6 +232,57 @@ namespace ns3 {
       // Returns true if the LM queue has pending data to send.
       bool HasPendingData () const;
 
+      // ── RACAD (H-2026-06-09) virtual-queue helpers ────────────────────
+      // Single-helper discipline: ALL queue mutations go through this
+      // pair (plus EvictOldestVideoFrame). The BleBBManager and the
+      // SendNextPacket dequeue path use these instead of touching
+      // m_queue / m_audioQueue / m_videoQueue directly. Default-off path
+      // (m_relayClassQueueEnabled=false) collapses to legacy single-FIFO
+      // m_queue Enqueue/Dequeue, byte-identical with the pre-RACAD code.
+      //
+      // EnqueueClassed: classifies `item` by inspecting the
+      // BleTxClassTag on the packet (PRIORITY -> audio, VIDEO -> video,
+      // BULK / no tag -> m_queue). When relayClassQueue is disabled,
+      // every call routes to m_queue. Returns true on success.
+      // Pass-A watch-item 5: the eviction predicate fires BEFORE the
+      // enqueue; this method is the canonical site that enforces
+      // evict-then-enqueue order.
+      bool EnqueueClassed (Ptr<QueueItem> item);
+
+      // DequeueNextForTx: returns the next QueueItem the LM should TX.
+      // Drain order when relayClassQueue is enabled:
+      //   1. m_audioQueue (when audioPromote is enabled)
+      //   2. m_videoQueue
+      //   3. m_queue (legacy bulk FIFO)
+      // Returns nullptr if all queues are empty. When the mechanism is
+      // disabled, falls through to m_queue->Dequeue() byte-identically.
+      // Pass-A watch-item 6: counter increments happen AFTER successful
+      // dequeue, inside this helper.
+      Ptr<QueueItem> DequeueNextForTx ();
+
+      // AnyQueueNonEmpty: OR across all three queues. Used as the MD-bit
+      // and HasPendingData predicate. At default-off, the audio/video
+      // queues are null/empty, so this collapses to !m_queue->IsEmpty().
+      // Pass-A watch-item 1: every MD-bit / HasPendingData call site
+      // routes through this helper, NOT mixed with direct m_queue
+      // checks.
+      bool AnyQueueNonEmpty () const;
+
+      // EvictOldestVideoFrame: locate the smallest queued frame_id in
+      // m_videoQueueShadow and remove ALL PDUs sharing that frame_id
+      // from BOTH the underlying DropTailQueue and the shadow deque.
+      // Returns the number of PDUs evicted. Increments
+      // s_racadVideoEvictions by that count. Called only by
+      // EnqueueClassed when relayClassQueue is enabled and the incoming
+      // PDU is VIDEO-classed and current video depth >= videoRelayCap.
+      // Pass-A watch-item 5 (evict-then-enqueue): this method runs
+      // BEFORE the new arrival is appended.
+      uint32_t EvictOldestVideoFrame ();
+
+      // GetVideoQueueDepth: PDU count in m_videoQueue. Returns 0 when
+      // the mechanism is disabled (m_videoQueue stays nullptr).
+      uint32_t GetVideoQueueDepth () const;
+
       void SetCurrentPacket (Ptr<Packet> packet);
       Ptr<Packet> GetCurrentPacket (void);
 
@@ -344,6 +396,33 @@ namespace ns3 {
 
       // Packet buffer
       Ptr<DropTailQueue<QueueItem>> m_queue;
+
+      // ── RACAD (H-2026-06-09) virtual-queue state ────────────────────
+      // Two additional class-aware FIFOs for audio (PRIORITY) and video
+      // (subject to head-eviction). The shadow std::deque parallels
+      // m_videoQueue in lockstep so the eviction helper can iterate to
+      // locate all PDUs belonging to the oldest queued frame_id
+      // (DropTailQueue does not expose iteration). Pass-0 adjudication
+      // 3 chose the shadow deque over extending DropTailQueue to keep
+      // mechanism state in hypothesis-domain.
+      //
+      // INVARIANT: every mutation of m_videoQueue MUST happen inside
+      // EnqueueClassed / DequeueNextForTx / EvictOldestVideoFrame so the
+      // shadow stays in lockstep. Pass-A watch-item 3.
+      //
+      // m_relayClassQueueEnabled is latched at construction time from
+      // s_defaultRelayClassQueueEnabled. When false: m_audioQueue and
+      // m_videoQueue stay null, the shadow stays empty, and every
+      // helper short-circuits to the legacy m_queue path -> byte-
+      // identical to pre-RACAD behavior. Latching at construction
+      // mirrors ARID precedent so per-LM behavior is stable for the
+      // lifetime of the run.
+      Ptr<DropTailQueue<QueueItem>> m_audioQueue;
+      Ptr<DropTailQueue<QueueItem>> m_videoQueue;
+      std::deque<Ptr<QueueItem>>    m_videoQueueShadow;
+      bool     m_relayClassQueueEnabled;
+      uint32_t m_videoRelayCap;
+      bool     m_audioPromoteEnabled;
 
       Ptr<BleBBManager> m_bbManager;
       Ptr<Packet> m_currentPacket;

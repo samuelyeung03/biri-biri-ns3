@@ -31,6 +31,8 @@
 #include <ns3/drop-tail-queue.h>
 #include <ns3/queue-item.h>
 #include <ns3/multi-model-spectrum-channel.h>
+#include "ble-tx-class-tag.h"
+#include "ble-tx-frame-tag.h"
 
 namespace ns3 {
 
@@ -128,12 +130,35 @@ namespace ns3 {
     Ptr<DropTailQueue<QueueItem>> buffer = CreateObject<DropTailQueue<QueueItem>> ();
     buffer->SetMaxSize ( QueueSize(QUEUE_SIZE_PACKETS));
     this->m_queue = buffer;
+
+    // ── RACAD (H-2026-06-09) per-LM state latch ─────────────────────────
+    // Latch the class-static defaults at construction so per-LM behavior
+    // is stable for the lifetime of the run, mirroring ARID precedent.
+    // Default values (relayClassQueueEnabled=false) make the audio /
+    // video virtual queues stay null -> AnyQueueNonEmpty / EnqueueClassed
+    // / DequeueNextForTx collapse to the legacy m_queue path
+    // byte-identically.
+    m_relayClassQueueEnabled = s_defaultRelayClassQueueEnabled;
+    m_videoRelayCap          = s_defaultVideoRelayCap;
+    m_audioPromoteEnabled    = s_defaultAudioPromoteEnabled;
+    if (m_relayClassQueueEnabled)
+    {
+      Ptr<DropTailQueue<QueueItem>> aBuf = CreateObject<DropTailQueue<QueueItem>> ();
+      aBuf->SetMaxSize (QueueSize (QUEUE_SIZE_PACKETS));
+      m_audioQueue = aBuf;
+      Ptr<DropTailQueue<QueueItem>> vBuf = CreateObject<DropTailQueue<QueueItem>> ();
+      vBuf->SetMaxSize (QueueSize (QUEUE_SIZE_PACKETS));
+      m_videoQueue = vBuf;
+    }
   }
 
   void
     BleLinkManager::DoDispose () {
       NS_LOG_FUNCTION (this);
       m_queue = nullptr;
+      m_audioQueue = nullptr;
+      m_videoQueue = nullptr;
+      m_videoQueueShadow.clear ();
     }
 
   BleLinkManager::~BleLinkManager ()
@@ -661,7 +686,229 @@ namespace ns3 {
   bool
     BleLinkManager::HasPendingData () const
     {
-      return (m_queue && !m_queue->IsEmpty()) || (m_currentPacket != nullptr);
+      // RACAD (H-2026-06-09): OR over all three virtual queues. At
+      // default-off path, m_audioQueue and m_videoQueue stay null so
+      // AnyQueueNonEmpty() collapses to !m_queue->IsEmpty(),
+      // byte-identical with pre-RACAD behavior.
+      return AnyQueueNonEmpty () || (m_currentPacket != nullptr);
+    }
+
+  // ── RACAD (H-2026-06-09) helpers ─────────────────────────────────────
+
+  bool
+    BleLinkManager::AnyQueueNonEmpty () const
+    {
+      // OR over all three virtual queues. Each null/IsEmpty check
+      // short-circuits cleanly, so default-off (audio/video null) reads
+      // exactly like the legacy single-FIFO check.
+      if (m_queue && !m_queue->IsEmpty ()) return true;
+      if (m_audioQueue && !m_audioQueue->IsEmpty ()) return true;
+      if (m_videoQueue && !m_videoQueue->IsEmpty ()) return true;
+      return false;
+    }
+
+  uint32_t
+    BleLinkManager::GetVideoQueueDepth () const
+    {
+      if (!m_relayClassQueueEnabled || !m_videoQueue) return 0;
+      return m_videoQueue->GetCurrentSize ().GetValue ();
+    }
+
+  bool
+    BleLinkManager::EnqueueClassed (Ptr<QueueItem> item)
+    {
+      NS_ASSERT (item);
+      // Default-off path: route every item to the legacy m_queue. This
+      // is the byte-identity collapse — the audio/video queues are
+      // never touched, so the LM behaves exactly like pre-RACAD.
+      if (!m_relayClassQueueEnabled)
+      {
+        bool ok = m_queue->Enqueue (item);
+        if (!ok)
+        {
+          m_queue->Dequeue ();
+          ok = m_queue->Enqueue (item);
+        }
+        return ok;
+      }
+
+      // Mechanism-on path: classify by tag.
+      Ptr<Packet> pkt = item->GetPacket ();
+      BleTxClassTag classTag;
+      bool hasTag = pkt && pkt->PeekPacketTag (classTag);
+      BleTxClassTag::Class cls =
+          hasTag ? classTag.GetClass () : BleTxClassTag::BULK;
+
+      if (cls == BleTxClassTag::PRIORITY)
+      {
+        bool ok = m_audioQueue->Enqueue (item);
+        if (!ok)
+        {
+          m_audioQueue->Dequeue ();
+          ok = m_audioQueue->Enqueue (item);
+        }
+        return ok;
+      }
+      if (cls == BleTxClassTag::VIDEO)
+      {
+        // Eviction predicate (Pass-A watch-item 5): evict BEFORE the
+        // new arrival is appended, so the new PDU is never the one
+        // dropped. The cap is read from per-LM state so iter-1 sweeps
+        // (architect-brief 2-8 range) can re-tune without re-building.
+        if (m_videoQueue->GetCurrentSize ().GetValue () >= m_videoRelayCap)
+        {
+          EvictOldestVideoFrame ();
+        }
+        bool ok = m_videoQueue->Enqueue (item);
+        if (!ok)
+        {
+          m_videoQueue->Dequeue ();
+          if (!m_videoQueueShadow.empty ()) m_videoQueueShadow.pop_front ();
+          ok = m_videoQueue->Enqueue (item);
+        }
+        if (ok)
+        {
+          // Shadow lockstep (Pass-A watch-item 3): every push to
+          // m_videoQueue is mirrored in the shadow deque so the
+          // eviction helper can iterate.
+          m_videoQueueShadow.push_back (item);
+        }
+        return ok;
+      }
+      // BULK / no tag — legacy bulk path.
+      bool ok = m_queue->Enqueue (item);
+      if (!ok)
+      {
+        m_queue->Dequeue ();
+        ok = m_queue->Enqueue (item);
+      }
+      return ok;
+    }
+
+  Ptr<QueueItem>
+    BleLinkManager::DequeueNextForTx ()
+    {
+      // Default-off: legacy m_queue dequeue, byte-identical.
+      if (!m_relayClassQueueEnabled)
+      {
+        if (m_queue && !m_queue->IsEmpty ()) return m_queue->Dequeue ();
+        return nullptr;
+      }
+
+      // Audio drains first when audioPromote is on. Pass-A watch-item
+      // 6: counter increments AFTER the dequeue actually succeeds.
+      if (m_audioPromoteEnabled && m_audioQueue && !m_audioQueue->IsEmpty ())
+      {
+        Ptr<QueueItem> q = m_audioQueue->Dequeue ();
+        if (q)
+        {
+          ++s_racadAudioDrains;
+          return q;
+        }
+      }
+      if (m_videoQueue && !m_videoQueue->IsEmpty ())
+      {
+        Ptr<QueueItem> q = m_videoQueue->Dequeue ();
+        if (q)
+        {
+          // Shadow lockstep: pop the front of the shadow deque so it
+          // tracks m_videoQueue's head. Note: in the rare case where
+          // the head shadow item is a different Ptr (should never
+          // happen given the single-helper discipline), we still
+          // pop_front to keep the count aligned.
+          if (!m_videoQueueShadow.empty ())
+          {
+            m_videoQueueShadow.pop_front ();
+          }
+          return q;
+        }
+      }
+      // When audioPromote is off, audio falls through to here and
+      // drains AFTER video in this branch. (Spec-conformant: drain
+      // order is implementation-defined per memory_facts ARID ship.)
+      if (!m_audioPromoteEnabled && m_audioQueue && !m_audioQueue->IsEmpty ())
+      {
+        Ptr<QueueItem> q = m_audioQueue->Dequeue ();
+        if (q)
+        {
+          ++s_racadAudioDrains;
+          return q;
+        }
+      }
+      if (m_queue && !m_queue->IsEmpty ()) return m_queue->Dequeue ();
+      return nullptr;
+    }
+
+  uint32_t
+    BleLinkManager::EvictOldestVideoFrame ()
+    {
+      // Only meaningful when the mechanism is enabled and the video
+      // queue has content. Default-off short-circuits to 0.
+      if (!m_relayClassQueueEnabled || !m_videoQueue || m_videoQueueShadow.empty ())
+      {
+        return 0;
+      }
+
+      // Find the smallest queued frame_id by scanning the shadow.
+      uint32_t oldestFrameId = UINT32_MAX;
+      bool found = false;
+      for (const auto& it : m_videoQueueShadow)
+      {
+        Ptr<Packet> p = it->GetPacket ();
+        BleTxFrameTag ft;
+        if (p && p->PeekPacketTag (ft))
+        {
+          if (!found || ft.GetFrameId () < oldestFrameId)
+          {
+            oldestFrameId = ft.GetFrameId ();
+            found = true;
+          }
+        }
+      }
+      if (!found)
+      {
+        // No frame_id found (mis-tagged); fall back to head drop so we
+        // still bound the queue.
+        Ptr<QueueItem> head = m_videoQueue->Dequeue ();
+        if (!head) return 0;
+        m_videoQueueShadow.pop_front ();
+        ++s_racadVideoEvictions;
+        return 1;
+      }
+
+      // Filter the underlying queue + shadow in lockstep, dropping
+      // every PDU whose frame_id matches oldestFrameId. We rebuild
+      // both stores in order to preserve the surviving FIFO order.
+      std::deque<Ptr<QueueItem>> survivors;
+      uint32_t evicted = 0;
+      // Drain m_videoQueue completely, comparing each dequeued item
+      // against the shadow's head (they should be in lockstep).
+      // Re-enqueue survivors.
+      while (!m_videoQueue->IsEmpty ())
+      {
+        Ptr<QueueItem> it = m_videoQueue->Dequeue ();
+        if (!it) break;
+        Ptr<Packet> p = it->GetPacket ();
+        BleTxFrameTag ft;
+        bool tagged = p && p->PeekPacketTag (ft);
+        if (tagged && ft.GetFrameId () == oldestFrameId)
+        {
+          ++evicted;
+        }
+        else
+        {
+          survivors.push_back (it);
+        }
+      }
+      m_videoQueueShadow.clear ();
+      for (const auto& s : survivors)
+      {
+        m_videoQueue->Enqueue (s);
+        m_videoQueueShadow.push_back (s);
+      }
+      // Pass-A watch-item 6: counter bumps AFTER actual eviction.
+      s_racadVideoEvictions += evicted;
+      return evicted;
     }
 
   Ptr<BleBBManager>
@@ -991,10 +1238,17 @@ namespace ns3 {
              if (readyForNewData)
                this->SetCurrentPacket(nullptr);
              NS_ASSERT(m_queue != nullptr);
-             if (! (m_queue->IsEmpty()))
+             // RACAD (H-2026-06-09): use the helper trio so the LM can
+             // drain audio first / video / bulk per the class-aware
+             // policy when relayClassQueue is enabled. At default-off,
+             // DequeueNextForTx falls through to m_queue->Dequeue()
+             // byte-identically, and AnyQueueNonEmpty collapses to
+             // !m_queue->IsEmpty(). Pass-A watch-item 1 (MD-bit OR
+             // helper consistency).
+             if (AnyQueueNonEmpty ())
              {
                BleMacHeader bmh1;
-               Ptr<QueueItem> item = m_queue->Dequeue ();
+               Ptr<QueueItem> item = DequeueNextForTx ();
                NS_ASSERT (item);
                NS_LOG_DEBUG ("New packet set as current packet. "
                    "This new packet is not a dummy / Keep Alive Packet. "
@@ -1009,13 +1263,16 @@ namespace ns3 {
                  // If advertising, dest address needs to be broadcast address
                  NS_ASSERT (bmh1.GetDestAddr() == Mac16Address("ff:ff"));
                }
-               
+
                bmh1.SetLLID(0b10);
                bmh1.SetNESN(m_nextExpectedSequenceNumber);
                bmh1.SetSN(m_sequenceNumber);
-               // More data to send
-               bmh1.SetMD(! m_queue->IsEmpty ());
-               this->SetMyLastMD(! m_queue->IsEmpty ());
+               // More data to send — OR over all virtual queues so the
+               // MD bit reflects audio/video pendings too when RACAD
+               // is on. At default-off, AnyQueueNonEmpty collapses
+               // to the legacy single-queue check.
+               bmh1.SetMD(AnyQueueNonEmpty ());
+               this->SetMyLastMD(AnyQueueNonEmpty ());
                //bmh1.SetLength(item->GetPacket ()->GetSize());
                bmh1.SetLength(1);
                packet->AddHeader(bmh1);
@@ -1045,7 +1302,10 @@ namespace ns3 {
                  bmh2.SetLength(0);
                  bmh2.SetLLID(0b01);
                  bmh2.SetMD(0);
-                 this->SetMyLastMD(! m_queue->IsEmpty ());
+                 // RACAD (H-2026-06-09): MD-bit ledger uses the OR
+                 // helper so audio/video pendings count when the
+                 // mechanism is on (Pass-A watch-item 1).
+                 this->SetMyLastMD(AnyQueueNonEmpty ());
                  bmh2.SetNESN(m_nextExpectedSequenceNumber);
                  bmh2.SetSN(m_sequenceNumber);
                  bmh2.SetSrcAddr(

@@ -33,6 +33,8 @@
 #include <cstdlib>
 
 #include <ns3/multi-model-spectrum-channel.h>
+#include "ble-tx-class-tag.h"
+#include "ble-tx-frame-tag.h"
 
 namespace ns3 {
 
@@ -843,6 +845,15 @@ BleDiagEnabled ()
            if (pduPayload > MAX_PDU_PAYLOAD)
              {
                // L2CAP fragmentation: split into spec-compliant PDUs
+               // RACAD (H-2026-06-09) Pass-A watch-item 4: read both
+               // tags off the SDU BEFORE we strip the MAC header so we
+               // can re-stamp every fragPkt with identical class +
+               // frame_id. ARID precedent: tag was lost on multi-PDU
+               // SDUs at V300 because the frag loop wasn't carrying it.
+               BleTxClassTag classTagSdu;
+               BleTxFrameTag frameTagSdu;
+               bool hasClassTag = packet->PeekPacketTag (classTagSdu);
+               bool hasFrameTag = packet->PeekPacketTag (frameTagSdu);
                BleMacHeader macHdr;
                packet->RemoveHeader (macHdr);
                uint32_t dataSize = packet->GetSize ();
@@ -867,13 +878,15 @@ BleDiagEnabled ()
                    fmh.SetProtocol (macHdr.GetProtocol () | BLE_FRAG_PROTO_BIT);
                    fragPkt->AddHeader (fmh);
 
+                   // RACAD frag-loop dual-tag re-stamp (Pass-A
+                   // watch-item 4): every fragment of one frame must
+                   // share class + frame_id so the eviction helper
+                   // walks them as a group.
+                   if (hasClassTag) fragPkt->AddPacketTag (classTagSdu);
+                   if (hasFrameTag) fragPkt->AddPacketTag (frameTagSdu);
+
                    Ptr<QueueItem> fragItem = Create<QueueItem> (fragPkt);
-                   bool ok = activeLinkManager->GetQueue ()->Enqueue (fragItem);
-                   if (!ok)
-                     {
-                       activeLinkManager->GetQueue ()->Dequeue ();
-                       activeLinkManager->GetQueue ()->Enqueue (fragItem);
-                     }
+                   activeLinkManager->EnqueueClassed (fragItem);
                  }
                NS_LOG_DEBUG ("BB_FRAG t=" << Simulator::Now ().GetSeconds ()
                    << "s node=" << this->GetNetDevice()->GetNode()->GetId()
@@ -882,12 +895,11 @@ BleDiagEnabled ()
              }
            else
              {
-               bool enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
-               if (!enqOk)
-                 {
-                   activeLinkManager->GetQueue ()->Dequeue ();
-                   enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
-                 }
+               // Single-PDU SDU: tags (if any) are already attached and
+               // ride directly to the LM. EnqueueClassed inspects the
+               // class tag to route to the correct virtual queue (or
+               // legacy m_queue when relayClassQueue is off).
+               activeLinkManager->EnqueueClassed (item);
              }
            NS_LOG_DEBUG ("BB_TO_LM t=" << Simulator::Now ().GetSeconds ()
                << "s node=" << this->GetNetDevice()->GetNode()->GetId()
