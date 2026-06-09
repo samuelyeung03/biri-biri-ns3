@@ -25,6 +25,7 @@
 #include <iostream>
 #include <numeric>
 #include <algorithm>
+#include <set>
 
 using namespace ns3;
 
@@ -146,6 +147,34 @@ static uint32_t g_seed = 1;
 static uint32_t g_videoKbps = 0;
 static uint32_t g_audioKbps = 0;
 static uint32_t g_maxPeers  = 0;
+
+// ── AIMD-RATE (H-2026-06-09) — source-side adaptive video rate control ───
+// When aimdRate=="on", the source monitors ping OWD per delivery and adjusts
+// g_currentRateKbps via multiplicative decrease / additive increase.
+// VIDEO_PKT_SZ is recomputed on each rate change.
+static std::string g_aimdRate    = "off";
+static uint32_t g_aimdHighMs     = 200;   // congestion threshold (ms)
+static uint32_t g_aimdLowMs      = 100;   // drain threshold (ms)
+static uint32_t g_aimdAlpha      = 12;    // additive increase step (kbps)
+static uint32_t g_aimdBeta       = 875;   // multiplicative decrease (permille: 875 = 0.875x)
+static uint32_t g_aimdFloor      = 150;   // minimum video rate (kbps)
+static uint32_t g_aimdCeiling    = 250;   // maximum video rate (kbps)
+static uint32_t g_aimdRiseK      = 3;     // consecutive below-low pings to trigger increase
+
+// AIMD runtime state (reset per-run)
+static uint32_t g_currentRateKbps = 0;    // current offered rate; 0 = not-yet-inited
+static uint32_t g_aimdConsecLow   = 0;    // consecutive pings below aimdLowMs
+static uint32_t g_aimdDrops       = 0;    // count of decrease events
+static uint32_t g_aimdRises       = 0;    // count of increase events
+// Time-weighted average rate tracking:
+static double   g_aimdRateIntegral = 0.0; // integral of (rate * dt) in kbps*us
+static uint64_t g_aimdLastChangeUs = 0;   // timestamp of last rate change (us)
+
+// Set-based VIDEO_STRIPPED classification: tracks every VIDEO_STRIPPED value
+// that was ever active during this sim run. On delivery, check membership to
+// classify video packets regardless of mid-sim rate changes.
+static std::set<uint32_t> g_videoStrippedSet;
+
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
@@ -194,12 +223,20 @@ static void ResetRtcCounters()
     // change to AODV/AOMDV behavior.
     AodvNodeEngine::s_rerrEmittedTotal  = 0;
     AodvNodeEngine::s_rerrReceivedTotal = 0;
+    // AIMD-RATE: reset per-run state
+    g_aimdConsecLow    = 0;
+    g_aimdDrops        = 0;
+    g_aimdRises        = 0;
+    g_aimdRateIntegral = 0.0;
+    g_aimdLastChangeUs = 0;
+    g_currentRateKbps  = 0;
+    g_videoStrippedSet.clear();
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
                             uint8_t /*hops*/)
 {
-    if (pktSize == VIDEO_STRIPPED) {
+    if (g_videoStrippedSet.count(pktSize) > 0) {
         g_videoRx++; g_videoOwdSumUs += owdUs;
         g_videoOwdSamples.push_back(owdUs);
     }
@@ -208,8 +245,65 @@ static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
         g_audioOwdSamples.push_back(owdUs);
     }
     else if (pktSize == CHAT_STRIPPED && g_enableChat) { g_chatRx++; }
-    else if (pktSize == PING_STRIPPED) { g_pingRx++; g_pingOwdSumUs += owdUs; }
-    if (g_enableIdr && pktSize == VIDEO_STRIPPED && g_idrRx < IDR_FRAGMENTS) g_idrRx++;
+    else if (pktSize == PING_STRIPPED) {
+        g_pingRx++; g_pingOwdSumUs += owdUs;
+        // AIMD-RATE: react to ping OWD when aimdRate is active
+        if (g_aimdRate == "on" && g_currentRateKbps > 0) {
+            // Lazy-init time-weighted tracking on first ping delivery
+            if (g_aimdLastChangeUs == 0) {
+                g_aimdLastChangeUs = static_cast<uint64_t>(
+                    ns3::Simulator::Now().GetMicroSeconds());
+            }
+            uint64_t owdMs = owdUs / 1000u;
+            if (owdMs > g_aimdHighMs) {
+                // Multiplicative decrease
+                uint32_t newRate = g_currentRateKbps * g_aimdBeta / 1000u;
+                if (newRate < g_aimdFloor) newRate = g_aimdFloor;
+                if (newRate != g_currentRateKbps) {
+                    // Accumulate time-weighted integral before changing rate
+                    uint64_t nowUs = static_cast<uint64_t>(
+                        ns3::Simulator::Now().GetMicroSeconds());
+                    g_aimdRateIntegral += static_cast<double>(g_currentRateKbps)
+                                        * (nowUs - g_aimdLastChangeUs);
+                    g_aimdLastChangeUs = nowUs;
+                    g_currentRateKbps = newRate;
+                    // Recompute VIDEO_PKT_SZ and VIDEO_STRIPPED
+                    VIDEO_PKT_SZ = (g_currentRateKbps * 1000u / 8u) / 30u;
+                    VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+                    g_videoStrippedSet.insert(VIDEO_STRIPPED);
+                    g_aimdDrops++;
+                }
+                g_aimdConsecLow = 0;
+            }
+            else if (owdMs < g_aimdLowMs) {
+                g_aimdConsecLow++;
+                if (g_aimdConsecLow >= g_aimdRiseK) {
+                    // Additive increase
+                    uint32_t newRate = g_currentRateKbps + g_aimdAlpha;
+                    if (newRate > g_aimdCeiling) newRate = g_aimdCeiling;
+                    if (newRate != g_currentRateKbps) {
+                        uint64_t nowUs = static_cast<uint64_t>(
+                            ns3::Simulator::Now().GetMicroSeconds());
+                        g_aimdRateIntegral += static_cast<double>(g_currentRateKbps)
+                                            * (nowUs - g_aimdLastChangeUs);
+                        g_aimdLastChangeUs = nowUs;
+                        g_currentRateKbps = newRate;
+                        VIDEO_PKT_SZ = (g_currentRateKbps * 1000u / 8u) / 30u;
+                        VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+                        g_videoStrippedSet.insert(VIDEO_STRIPPED);
+                        g_aimdRises++;
+                    }
+                    g_aimdConsecLow = 0;
+                }
+            }
+            else {
+                // Between thresholds: reset consecutive low counter
+                g_aimdConsecLow = 0;
+            }
+        }
+    }
+    if (g_enableIdr && g_videoStrippedSet.count(pktSize) > 0
+        && g_idrRx < IDR_FRAGMENTS) g_idrRx++;
 }
 
 // ── Engine setup ─────────────────────────────────────────────────────────
@@ -662,8 +756,25 @@ static void PrintRtcResults(const std::string& label)
               << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
               << " videoAlign=" << g_videoAlign
               << " rerr_emit=" << AodvNodeEngine::s_rerrEmittedTotal
-              << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal
-              << "\n";
+              << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal;
+    // AIMD-RATE telemetry (always emitted; zeroes when off)
+    {
+        double aimdAvg = 0.0;
+        if (g_aimdRate == "on" && g_currentRateKbps > 0) {
+            // Finalize time-weighted integral up to now
+            uint64_t nowUs = static_cast<uint64_t>(
+                ns3::Simulator::Now().GetMicroSeconds());
+            double integral = g_aimdRateIntegral
+                + static_cast<double>(g_currentRateKbps) * (nowUs - g_aimdLastChangeUs);
+            uint64_t dataStartUs = static_cast<uint64_t>(s_dataStartTime * 1e6);
+            uint64_t totalUs = (nowUs > dataStartUs) ? (nowUs - dataStartUs) : 1u;
+            aimdAvg = integral / totalUs;
+        }
+        std::cout << " aimd_drops=" << g_aimdDrops
+                  << " aimd_rises=" << g_aimdRises
+                  << " aimd_avg_kbps=" << std::fixed << std::setprecision(1) << aimdAvg;
+    }
+    std::cout << "\n";
     std::cout << "===================\n";
 }
 
@@ -1133,6 +1244,14 @@ int main(int argc, char* argv[])
     cmd.AddValue("maxPeers", "Round-9: per-node BLE peer cap on TC25/TC27 (0=legacy: TC25=5, TC27=4).", g_maxPeers);
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
+    cmd.AddValue("aimdRate", "AIMD-RATE: off | on (source-side adaptive video rate control).", g_aimdRate);
+    cmd.AddValue("aimdHighMs","AIMD-RATE: congestion threshold in ms (ping OWD above → decrease).", g_aimdHighMs);
+    cmd.AddValue("aimdLowMs", "AIMD-RATE: drain threshold in ms (ping OWD below for K pings → increase).", g_aimdLowMs);
+    cmd.AddValue("aimdAlpha", "AIMD-RATE: additive increase step in kbps.", g_aimdAlpha);
+    cmd.AddValue("aimdBeta",  "AIMD-RATE: multiplicative decrease in permille (875 = 0.875x).", g_aimdBeta);
+    cmd.AddValue("aimdFloor", "AIMD-RATE: minimum video rate in kbps.", g_aimdFloor);
+    cmd.AddValue("aimdCeiling","AIMD-RATE: maximum video rate in kbps.", g_aimdCeiling);
+    cmd.AddValue("aimdRiseK", "AIMD-RATE: consecutive below-low pings before increase.", g_aimdRiseK);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1169,6 +1288,28 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // AIMD-RATE: validate and initialize. When aimdRate=on, seed
+    // g_currentRateKbps from --videoKbps (must be >0) and auto-enable ping.
+    if (g_aimdRate != "off" && g_aimdRate != "on") {
+        std::cerr << "Invalid --aimdRate='" << g_aimdRate
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    if (g_aimdRate == "on") {
+        if (g_videoKbps == 0) {
+            std::cerr << "AIMD-RATE requires --videoKbps>0 (need 30fps regime)\n";
+            return 1;
+        }
+        g_currentRateKbps = g_videoKbps;
+        g_enablePing = true;  // auto-enable ping for OWD signal
+        // g_aimdLastChangeUs is lazy-initialized on first ping delivery
+    }
+
+    // Seed the video stripped set with the initial VIDEO_STRIPPED value.
+    // This happens AFTER videoKbps override so the correct initial value is used.
+    // NOTE: moved below the TC switch because CommonSetup→ResetRtcCounters
+    // clears the set. The actual insert happens after the TC setup.
+
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
         case 1: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::AODV);  break;
@@ -1179,7 +1320,8 @@ int main(int argc, char* argv[])
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
-              << " videoAlign=" << g_videoAlign << "\n";
+              << " videoAlign=" << g_videoAlign
+              << " aimdRate=" << g_aimdRate << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
@@ -1217,6 +1359,11 @@ int main(int argc, char* argv[])
     // Tester seed plumbing: per-TC SetupTC*() calls CommonSetup which forces
     // RngSeedManager::SetRun(1). Override here, after that, before Run().
     RngSeedManager::SetRun(g_seed);
+
+    // AIMD-RATE: seed g_videoStrippedSet AFTER CommonSetup (which cleared it
+    // via ResetRtcCounters). Must be before Simulator::Run so the delivery hook
+    // can classify video packets from the very first frame.
+    g_videoStrippedSet.insert(VIDEO_STRIPPED);
 
     Simulator::Stop(Seconds(s_simTime + 0.5));
     Simulator::Run();
