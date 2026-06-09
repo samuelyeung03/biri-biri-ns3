@@ -85,6 +85,24 @@ namespace ns3 {
 
       void NextState();
 
+      // ── RACAD (H-2026-06-09): Relay Adaptive Class-Aware Drop ─────────
+      // Static defaults read at LM construction time. The harness must
+      // call these BEFORE creating BleNodes so every LM in the run picks
+      // up the same configuration (mirrors ARID precedent
+      // `s_defaultRelayAudioPriorityEnabled` pattern). Default values
+      // preserve byte-identical legacy single-FIFO behavior.
+      static void SetDefaultRelayClassQueueEnabled (bool v);
+      static void SetDefaultVideoRelayCap          (uint32_t cap);
+      static void SetDefaultAudioPromoteEnabled    (bool v);
+      static bool     GetDefaultRelayClassQueueEnabled ();
+      static uint32_t GetDefaultVideoRelayCap          ();
+      static bool     GetDefaultAudioPromoteEnabled    ();
+      // RACAD aggregate counters — summed across all LMs at end of run
+      // by the harness's RTC_RESULT line. Pure telemetry; reset by
+      // ResetRtcCounters() between runs.
+      static uint64_t s_racadVideoEvictions;
+      static uint64_t s_racadAudioDrains;
+
       // Setup a Link to a specific receiver with the role as 
       // expected role at the end of the setup process.
 

@@ -146,6 +146,25 @@ static uint32_t g_seed = 1;
 static uint32_t g_videoKbps = 0;
 static uint32_t g_audioKbps = 0;
 static uint32_t g_maxPeers  = 0;
+
+// RACAD (H-2026-06-09): Relay Adaptive Class-Aware Drop CLI knobs.
+//   --racad=off|on            — master switch. off (default) = byte-
+//                               identical legacy single-FIFO + no tag
+//                               stamping. on = enable per-relay LM
+//                               two-class virtual queue + video
+//                               head-eviction.
+//   --videoRelayCap=N         — max queued video PDUs at a relay LM
+//                               before head-eviction fires (oldest
+//                               frame_id group dropped). Default 4 ≈ 1
+//                               frame at V200; range 2–8.
+//   --racadAudioPromote=off|on — drain-order toggle (ablation arm). on
+//                               (default) = audio drains before video.
+//                               off        = audio + video queues but
+//                               legacy FIFO drain order (isolates the
+//                               eviction effect from the priority effect).
+static std::string g_racad             = "off";
+static uint32_t    g_videoRelayCap     = 4;
+static std::string g_racadAudioPromote = "on";
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
@@ -1133,6 +1152,9 @@ int main(int argc, char* argv[])
     cmd.AddValue("maxPeers", "Round-9: per-node BLE peer cap on TC25/TC27 (0=legacy: TC25=5, TC27=4).", g_maxPeers);
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
+    cmd.AddValue("racad",            "RACAD H-2026-06-09: relay class-aware drop (off|on)", g_racad);
+    cmd.AddValue("videoRelayCap",    "RACAD: max queued video PDUs at a relay LM before head-eviction (architect default 4)", g_videoRelayCap);
+    cmd.AddValue("racadAudioPromote","RACAD: drain-order ablation toggle (off|on; default on)", g_racadAudioPromote);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1169,6 +1191,33 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // RACAD (H-2026-06-09) post-parse validation + default plumbing into
+    // BleLinkManager class-statics. Order: parse → validate → set
+    // BleLinkManager defaults BEFORE InstallBleNodes (mirrors ARID
+    // ordering invariant — the LM constructor reads the static at
+    // allocation time).
+    if (g_racad != "off" && g_racad != "on") {
+        std::cerr << "Invalid --racad='" << g_racad
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    if (g_racadAudioPromote != "off" && g_racadAudioPromote != "on") {
+        std::cerr << "Invalid --racadAudioPromote='" << g_racadAudioPromote
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    if (g_videoRelayCap < 1 || g_videoRelayCap > 64) {
+        std::cerr << "Invalid --videoRelayCap=" << g_videoRelayCap
+                  << " (valid: 1..64; architect default 4)\n";
+        return 1;
+    }
+    s_ble.relayClassQueue = (g_racad == "on");
+    s_ble.videoRelayCap   = g_videoRelayCap;
+    s_ble.audioPromote    = (g_racadAudioPromote == "on");
+    BleLinkManager::SetDefaultRelayClassQueueEnabled (s_ble.relayClassQueue);
+    BleLinkManager::SetDefaultVideoRelayCap          (s_ble.videoRelayCap);
+    BleLinkManager::SetDefaultAudioPromoteEnabled    (s_ble.audioPromote);
+
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
         case 1: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::AODV);  break;
@@ -1179,7 +1228,10 @@ int main(int argc, char* argv[])
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
-              << " videoAlign=" << g_videoAlign << "\n";
+              << " videoAlign=" << g_videoAlign
+              << " racad=" << g_racad
+              << " videoRelayCap=" << g_videoRelayCap
+              << " racadAudioPromote=" << g_racadAudioPromote << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;

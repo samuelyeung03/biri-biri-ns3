@@ -61,4 +61,22 @@ struct BleConfig
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.
     uint32_t clmMax                = 0;
+
+    // ── RACAD (H-2026-06-09): Relay Adaptive Class-Aware Drop ────────────
+    // When enabled, the per-link LM TX FIFO splits into two virtual
+    // queues — AUDIO (priority) + VIDEO — alongside the legacy BULK queue.
+    // Audio drains first uncapped; video evicts the oldest queued frame
+    // group when its depth reaches `videoRelayCap`. Default false preserves
+    // byte-identical legacy single-FIFO behavior. See
+    // `findings/H-2026-06-09-RACAD.md` (in-flight) and
+    // `coder/coding_plan-RACAD.md`.
+    bool     relayClassQueue       = false;
+    // Max queued video PDUs at a relay LM before head-eviction fires
+    // (oldest frame_id group dropped). Architect-brief default 4 ≈ 1
+    // frame at V200; range 2–8.
+    uint32_t videoRelayCap         = 4;
+    // Drain order toggle for the relay-class queue. When true, audio is
+    // dequeued before video at every CE; when false, the legacy FIFO
+    // order applies (ablation arm).
+    bool     audioPromote          = true;
 };

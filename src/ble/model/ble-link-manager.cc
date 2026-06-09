@@ -38,6 +38,45 @@ namespace ns3 {
 
   NS_OBJECT_ENSURE_REGISTERED (BleLinkManager);
 
+  // ── RACAD (H-2026-06-09): Relay Adaptive Class-Aware Drop ──────────────
+  // Static-storage defaults read at LM construction time. Default values
+  // preserve byte-identical legacy single-FIFO behavior; the harness sets
+  // these from main() AFTER CLI parse and BEFORE InstallBleNodes per the
+  // ARID-precedent ordering invariant. See coding_plan-RACAD.md.
+  namespace {
+    bool     s_defaultRelayClassQueueEnabled = false;
+    uint32_t s_defaultVideoRelayCap          = 4;
+    bool     s_defaultAudioPromoteEnabled    = true;
+  } // namespace
+
+  void
+    BleLinkManager::SetDefaultRelayClassQueueEnabled (bool v)
+    { s_defaultRelayClassQueueEnabled = v; }
+
+  void
+    BleLinkManager::SetDefaultVideoRelayCap (uint32_t cap)
+    { s_defaultVideoRelayCap = cap; }
+
+  void
+    BleLinkManager::SetDefaultAudioPromoteEnabled (bool v)
+    { s_defaultAudioPromoteEnabled = v; }
+
+  bool
+    BleLinkManager::GetDefaultRelayClassQueueEnabled ()
+    { return s_defaultRelayClassQueueEnabled; }
+
+  uint32_t
+    BleLinkManager::GetDefaultVideoRelayCap ()
+    { return s_defaultVideoRelayCap; }
+
+  bool
+    BleLinkManager::GetDefaultAudioPromoteEnabled ()
+    { return s_defaultAudioPromoteEnabled; }
+
+  // RACAD aggregate counters — pure telemetry, reset by harness.
+  uint64_t BleLinkManager::s_racadVideoEvictions = 0;
+  uint64_t BleLinkManager::s_racadAudioDrains    = 0;
+
   TypeId
     BleLinkManager::GetTypeId (void)
     {
