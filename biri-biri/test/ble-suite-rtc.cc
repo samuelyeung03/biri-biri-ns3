@@ -200,6 +200,8 @@ static void ResetRtcCounters()
     // change to AODV/AOMDV behavior.
     AodvNodeEngine::s_rerrEmittedTotal  = 0;
     AodvNodeEngine::s_rerrReceivedTotal = 0;
+    // RACAD-AUDIO counter reset.
+    BleLinkManager::s_racadAudioDrains = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -679,6 +681,8 @@ static void PrintRtcResults(const std::string& label)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
               << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
               << " videoAlign=" << g_videoAlign
+              << " racadAudio=" << g_racadAudio
+              << " racad_audio_drains=" << BleLinkManager::s_racadAudioDrains
               << " rerr_emit=" << AodvNodeEngine::s_rerrEmittedTotal
               << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal
               << "\n";
