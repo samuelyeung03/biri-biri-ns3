@@ -58,6 +58,14 @@ struct BleConfig
     bool     noCig                 = false;  // skip StartCig in UpgradePathToCis (CI compress only, no CIG hop-stagger)
     double   bgCiMult              = 2.0;
 
+    // ── BG-COALESCE ──────────────────────────────────────────────────────
+    // When >0, every M-th CIG fire becomes a bg-maintenance window instead
+    // of a CIS data event. During maintenance, non-CIG master LMs get one
+    // CE each. CIS-WIDE: cisWindow = ciUs - 250 (full CI minus guard).
+    // 0 = disabled (legacy byte-identical). Typical value: 20 (=150ms at
+    // postRouteCi=6).
+    uint32_t bgCoalesceM           = 0;
+
     // ── Capacity Load Metric (CLM) ──────────────────────────────────────
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.

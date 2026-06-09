@@ -223,6 +223,14 @@ namespace ns3 {
       uint32_t GetSfPathSkipCount() const { return m_sfPathSkipCount; }
       uint32_t GetSfMaintCeCount () const { return m_sfMaintCeCount; }
 
+      // ── BG-COALESCE ─────────────────────────────────────────────────────
+      // Set by BleNode after UpgradePathToCis. 0 = disabled (legacy).
+      void SetBgCoalesceM (uint32_t m) { m_bgCoalesceM = m; }
+      uint32_t GetBgMaintCount () const { return m_bgMaintCount; }
+
+      // Process-global aggregate counter (survives Simulator::Destroy).
+      inline static uint32_t s_bgMaintTotal = 0;
+
     private:
       // CIG state — supports multiple link pairs per BBM (relay nodes)
       struct CigEntry {
@@ -235,6 +243,12 @@ namespace ns3 {
       bool                    m_cigActive    = false;
       std::vector<CigEntry>   m_cigEntries;
       uint32_t                m_cigBusyMissCount = 0;
+
+      // BG-COALESCE state
+      uint32_t m_bgCoalesceM    = 0;   // 0=disabled; M>0 → every M-th fire is maintenance
+      uint32_t m_cigFireCount   = 0;   // global fire counter across all entries
+      uint32_t m_bgMaintCount   = 0;   // telemetry: number of maintenance fires
+      void BgMaintenanceFire ();
 
       // Legacy single-CIG members kept for API compat
       Ptr<BleLinkManager> m_cigMasterLm;

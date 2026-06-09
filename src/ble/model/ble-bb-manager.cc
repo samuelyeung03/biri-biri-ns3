@@ -709,6 +709,8 @@ BleDiagEnabled ()
       m_cigMasterLm = nullptr;
       m_cigSlaveLm  = nullptr;
       m_cigBusyMissCount = 0;
+      m_cigFireCount     = 0;
+      m_bgMaintCount     = 0;
     }
 
   void
@@ -719,12 +721,22 @@ BleDiagEnabled ()
 
       auto& e = m_cigEntries[idx];
 
+      // Schedule next fire unconditionally (CIG stays active even on maintenance)
+      e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
+
+      // BG-COALESCE: every M-th fire is a bg-maintenance window (skip CIG data).
+      // Only the first CIG entry triggers the maintenance to avoid double-firing
+      // on relay nodes with multiple CIG pairs.
+      m_cigFireCount++;
+      if (m_bgCoalesceM > 0 && idx == 0 && (m_cigFireCount % m_bgCoalesceM == 0)) {
+        BgMaintenanceFire ();
+        return;
+      }
+
       // Flush pending relay packets so they're in LM queues before CE fires
       HandlePacket();
       if (e.slaveLm)
         e.slaveLm->GetBBManager()->HandlePacket();
-
-      e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
 
       // Preempt any active CE on master side so this CIG fire can proceed.
       Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
@@ -776,6 +788,17 @@ BleDiagEnabled ()
       } else {
         e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::CigRetryEntry, this, idx);
       }
+    }
+
+  // BG-COALESCE: skip CIG data event to create a preemption-free window.
+  // By returning from CigFireEntry without firing the CIG sub-event, the
+  // radio stays idle for one path-CI period. Bg LMs' own timers will fire
+  // their natural CE without CIG preemption during this window.
+  void
+    BleBBManager::BgMaintenanceFire ()
+    {
+      m_bgMaintCount++;
+      s_bgMaintTotal++;
     }
 
   // Legacy wrappers — kept for backward compat with code that uses single-CIG API

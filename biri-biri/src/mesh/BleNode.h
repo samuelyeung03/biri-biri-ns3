@@ -333,7 +333,11 @@ public:
 
         Time isoInterval = MicroSeconds(ciUnits * 1250);
         uint64_t ciUs = static_cast<uint64_t>(ciUnits) * 1250ULL;
-        uint64_t cisWindowUs = ciUs / 2 - 250;
+        // BG-COALESCE + CIS-WIDE: when bgCoalesceM > 0 bg is confined to
+        // maintenance windows, so CIG can use the full CI minus guard.
+        uint64_t cisWindowUs = (m_ble.bgCoalesceM > 0)
+                             ? (ciUs - 250)
+                             : (ciUs / 2 - 250);
         uint64_t subOffsetUs =
             static_cast<uint64_t>(m_ble.txWindowMs * 1000) + 250;
         if (subOffsetUs > ciUs / 2) subOffsetUs = 250;
@@ -385,6 +389,8 @@ public:
 
             if (!m_ble.noCig) {
                 masterBbm->StartCig(masterLm, slaveLm, anchorTime, isoInterval);
+                if (m_ble.bgCoalesceM > 0)
+                    masterBbm->SetBgCoalesceM(m_ble.bgCoalesceM);
             } else {
                 // noCig: directly reduce CI on both endpoints.
                 // SetConnInterval is immediate (no pending-instant delay).

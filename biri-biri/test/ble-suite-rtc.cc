@@ -110,6 +110,7 @@ static uint32_t g_tcPostRouteCi = 0;  // HWY-MODPORT: per-link post-route CI in
                                        // fires on the engine-side discovery
                                        // commit.
 static uint32_t g_tcClm      = 0;
+static uint32_t g_bgCoalesceM = 0;  // BG-COALESCE: 0=off; N>0 → every N-th CIG fire is bg maintenance
 static std::string g_tcRun   = "A";
 static double   g_tcDistance = 10.0;
 static bool     g_enableVideo = false;
@@ -221,6 +222,8 @@ static void ResetRtcCounters()
     BlePhy::s_rxCount   = 0;
     // FRAME-ALIGN telemetry.
     g_frameAlignEmitCount = 0;
+    // BG-COALESCE telemetry.
+    BleBBManager::s_bgMaintTotal = 0;
     // Round-18 CE duration telemetry: zero all counters.
     BleLinkManager::s_ceCigCount = 0;
     BleLinkManager::s_ceBgCount = 0;
@@ -509,6 +512,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ble.biriBiri          = g_tcBiribiri;
     s_ble.noCig             = g_tcNoCig;
     s_ble.postRouteCiUnits  = g_tcPostRouteCi;
+    s_ble.bgCoalesceM       = g_bgCoalesceM;
     s_ble.bgCiMult          = 0.0;
 
     s_sim.nNodes        = nNodes;
@@ -742,6 +746,11 @@ static void PrintRtcResults(const std::string& label)
         std::cout << " frameAlign=on frame_align_emits=" << g_frameAlignEmitCount
                   << " video_interval_us=" << VIDEO_INTERVAL.GetMicroSeconds()
                   << " video_pkt_sz=" << VIDEO_PKT_SZ;
+    }
+    // BG-COALESCE telemetry: aggregate bg maintenance fires (static counter).
+    if (g_bgCoalesceM > 0) {
+        std::cout << " bgCoalesce=" << g_bgCoalesceM
+                  << " bg_maint_fires=" << BleBBManager::s_bgMaintTotal;
     }
     // Round-18 CE duration telemetry.
     {
@@ -1238,6 +1247,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("frameAlign","FRAME-ALIGN: off | on. When on, VIDEO_INTERVAL = postRouteCi period, 1 PDU per CE.", g_frameAlign);
     cmd.AddValue("frameAlignPdus","FRAME-ALIGN PDU override: 0=auto-compute from videoKbps; N>0=force N PDUs per emit.", g_frameAlignPdusOverride);
     cmd.AddValue("strictCeWindow","Strict CE window: off | on. When on, terminate CE if <1392us remains (max PDU RT at DLE 251B 2M PHY).", g_strictCeWindow);
+    cmd.AddValue("bgCoalesce","BG-COALESCE: 0=off; N>0 → every N-th CIG fire is a bg-maintenance window (CIS-WIDE enabled). Typical: 20.", g_bgCoalesceM);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1370,7 +1380,8 @@ int main(int argc, char* argv[])
               << " run=" << g_tcRun << " routing=" << routingArg
               << " videoAlign=" << g_videoAlign
               << " frameAlign=" << g_frameAlign
-              << " strictCeWindow=" << g_strictCeWindow << "\n";
+              << " strictCeWindow=" << g_strictCeWindow
+              << " bgCoalesce=" << g_bgCoalesceM << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
