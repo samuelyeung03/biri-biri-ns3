@@ -309,7 +309,11 @@ public:
     // Called from onPathInstall BEFORE UpgradePathToCis. Creates a second
     // master-role ACL from path[k] to path[k+1] for each forward hop. The
     // second LM will be CIS-managed by the extended UpgradePathToCis.
-    // Gated on m_ble.dualPipe. Telemetry: increments g_dualPipeLms.
+    // Gated on m_ble.dualPipe. Telemetry: increments s_dualPipeLmCount.
+    // Operates at BBM level (CreateLinkScheduled) directly — does NOT use
+    // GattClientManager since TC25/TC10 links are created via CreateLink.
+    // NOTE: creation ONLY. CIG install happens immediately after in
+    // UpgradePathToCis to avoid a gap where the new LM fires normal CEs.
     void SetupDualPipeForward(const std::vector<uint32_t>& path)
     {
         using namespace ns3;
@@ -321,13 +325,43 @@ public:
             uint32_t from = path[k];
             uint32_t to   = path[k + 1];
 
-            // Get the GattClientManager of the upstream node to create the link.
-            BleNode* fromNode = BleNode::GetInstance(from);
-            if (!fromNode) continue;
-            auto newLm = fromNode->m_connManager.GetClient().CreateDualPipeLink(to);
-            if (newLm) {
-                BleBBManager::s_dualPipeLmCount++;
+            auto bbmFrom = DynamicCast<BleNetDevice>(
+                              m_bleDevices->Get(from))->GetBBManager();
+            auto bbmTo   = DynamicCast<BleNetDevice>(
+                              m_bleDevices->Get(to))->GetBBManager();
+
+            // Create second link at slot 0 (vestigial — will be CIG-managed).
+            bbmFrom->CreateLinkScheduled(bbmTo,
+                                         BleLinkManager::Role::MASTER_ROLE,
+                                         true, 0, m_ble.connIntervalUnits);
+
+            // Immediately suppress normal CE fires on the new LM by setting
+            // CIG-managed flag. The actual CIG anchor will be set in
+            // UpgradePathToCis which runs right after this method.
+            Mac16Address addrTo = Mac16Address::ConvertFrom(
+                m_bleDevices->Get(to)->GetAddress());
+            Mac16Address addrFrom = Mac16Address::ConvertFrom(
+                m_bleDevices->Get(from)->GetAddress());
+            auto allFromLms = bbmFrom->GetLinkManagersTo(addrTo);
+            auto allToLms   = bbmTo->GetLinkManagersTo(addrFrom);
+            if (allFromLms.size() >= 2) {
+                auto newLm = allFromLms.back();
+                newLm->SetCigManaged(true);  // suppress normal CE fires
+                newLm->SetConnSupervisionTimeout(
+                    Seconds(m_ble.supervisionTimeoutSec));
+                newLm->SetTransmitWindowSize(
+                    MicroSeconds(static_cast<uint64_t>(m_ble.txWindowMs * 1000.0)));
             }
+            if (allToLms.size() >= 2) {
+                auto newLm = allToLms.back();
+                newLm->SetCigManaged(true);  // suppress normal CE fires
+                newLm->SetConnSupervisionTimeout(
+                    Seconds(m_ble.supervisionTimeoutSec));
+                newLm->SetTransmitWindowSize(
+                    MicroSeconds(static_cast<uint64_t>(m_ble.txWindowMs * 1000.0)));
+            }
+
+            BleBBManager::s_dualPipeLmCount++;
         }
     }
 
