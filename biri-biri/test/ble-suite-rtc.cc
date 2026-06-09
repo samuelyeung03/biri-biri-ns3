@@ -161,6 +161,7 @@ static std::string g_strictCeWindow = "off";
 // FRAME-ALIGN multi-PDU: how many PDUs to emit per VideoTick. Computed at
 // setup based on CE window size, payload, and strictCeWindow setting.
 static uint32_t g_frameAlignPdusPerCe = 1;
+static uint32_t g_frameAlignPdusOverride = 0; // 0=auto-compute; N>0=force N PDUs/emit
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
@@ -1184,6 +1185,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
     cmd.AddValue("frameAlign","FRAME-ALIGN: off | on. When on, VIDEO_INTERVAL = postRouteCi period, 1 PDU per CE.", g_frameAlign);
+    cmd.AddValue("frameAlignPdus","FRAME-ALIGN PDU override: 0=auto-compute from videoKbps; N>0=force N PDUs per emit.", g_frameAlignPdusOverride);
     cmd.AddValue("strictCeWindow","Strict CE window: off | on. When on, terminate CE if <1392us remains (max PDU RT at DLE 251B 2M PHY).", g_strictCeWindow);
     cmd.Parse(argc, argv);
 
@@ -1252,6 +1254,7 @@ int main(int argc, char* argv[])
         // Determine pdusPerCe: start from what the target rate demands, verify fit.
         uint32_t needPdus = (totalBytesPerEmit + MAX_UNFRAG_VIDEO - 1u) / MAX_UNFRAG_VIDEO;
         if (needPdus < 1) needPdus = 1;
+        if (g_frameAlignPdusOverride > 0) needPdus = g_frameAlignPdusOverride;
         // Size each PDU
         uint32_t perPduPayload = (totalBytesPerEmit + needPdus - 1u) / needPdus;
         if (perPduPayload > MAX_UNFRAG_VIDEO) perPduPayload = MAX_UNFRAG_VIDEO;
