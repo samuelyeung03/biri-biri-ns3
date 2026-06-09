@@ -760,15 +760,17 @@ static void PrintRtcResults(const std::string& label)
     // AIMD-RATE telemetry (always emitted; zeroes when off)
     {
         double aimdAvg = 0.0;
-        if (g_aimdRate == "on" && g_currentRateKbps > 0) {
-            // Finalize time-weighted integral up to now
-            uint64_t nowUs = static_cast<uint64_t>(
-                ns3::Simulator::Now().GetMicroSeconds());
+        if (g_aimdRate == "on" && g_currentRateKbps > 0 && g_aimdLastChangeUs > 0) {
+            // g_aimdLastChangeUs > 0 means at least one ping was delivered
+            // (lazy-inited on first ping). Use s_simTime as end because
+            // PrintRtcResults runs after Simulator::Destroy (Now()=0).
+            uint64_t endUs = static_cast<uint64_t>(s_simTime * 1e6);
             double integral = g_aimdRateIntegral
-                + static_cast<double>(g_currentRateKbps) * (nowUs - g_aimdLastChangeUs);
+                + static_cast<double>(g_currentRateKbps)
+                  * static_cast<double>(endUs - g_aimdLastChangeUs);
             uint64_t dataStartUs = static_cast<uint64_t>(s_dataStartTime * 1e6);
-            uint64_t totalUs = (nowUs > dataStartUs) ? (nowUs - dataStartUs) : 1u;
-            aimdAvg = integral / totalUs;
+            double totalUs = static_cast<double>(endUs - dataStartUs);
+            if (totalUs > 0) aimdAvg = integral / totalUs;
         }
         std::cout << " aimd_drops=" << g_aimdDrops
                   << " aimd_rises=" << g_aimdRises
@@ -1364,6 +1366,13 @@ int main(int argc, char* argv[])
     // via ResetRtcCounters). Must be before Simulator::Run so the delivery hook
     // can classify video packets from the very first frame.
     g_videoStrippedSet.insert(VIDEO_STRIPPED);
+
+    // AIMD-RATE: initialize runtime state AFTER CommonSetup (which zeros them
+    // via ResetRtcCounters). g_currentRateKbps drives the AIMD gate in the
+    // delivery hook — must be >0 for the logic to fire.
+    if (g_aimdRate == "on") {
+        g_currentRateKbps = g_videoKbps;
+    }
 
     Simulator::Stop(Seconds(s_simTime + 0.5));
     Simulator::Run();
