@@ -77,12 +77,26 @@ namespace ns3 {
 
       static TypeId GetTypeId (void);
       static void PrintCeDiag();
+      void RecordCeEnd(); // Round-18 CE telemetry: finalize CE stats
 
       // Strict CE window termination: when true, terminate the CE if the
       // remaining time is less than one full PDU round-trip (~1200us) BEFORE
       // starting the next exchange. Prevents the last PDU from overshooting
       // the window. Default false preserves legacy behavior.
       inline static bool s_strictCeWindow = false;
+
+      // ── Round-18 CE duration telemetry (pure instrumentation) ─────────
+      // Aggregates across all LMs. Reset externally via ResetRtcCounters.
+      inline static uint64_t s_ceCigCount      = 0; // CIG-managed CE fires
+      inline static uint64_t s_ceBgCount       = 0; // non-CIG CE fires
+      inline static uint64_t s_ceCigDurSumUs   = 0; // sum of CIG CE durations
+      inline static uint64_t s_ceBgDurSumUs    = 0; // sum of bg CE durations
+      inline static uint64_t s_ceCigMaxDurUs   = 0; // max CIG CE duration
+      inline static uint64_t s_ceBgMaxDurUs    = 0; // max bg CE duration
+      inline static uint64_t s_ceCigPduSum     = 0; // total PDUs sent in CIG CEs
+      inline static uint64_t s_ceBgPduSum      = 0; // total PDUs sent in bg CEs
+      inline static uint64_t s_ceCigPreemptCount = 0; // bg CEs preempted by CIG
+      inline static uint64_t s_ceCigSkipCount  = 0; // bg CEs skipped (busy)
 
       void SetState(State state);
       State GetState();
@@ -302,6 +316,9 @@ namespace ns3 {
       bool m_cigManaged = false;    // true ⇒ PrepareNextTransmitWindow is a no-op
       bool m_superframeManaged = false; // true ⇒ driven by superframe scheduler
       Callback<void, Ptr<BleLinkManager>> m_txCompleteCb;
+
+      // Round-18 per-instance CE tracking (instrumentation).
+      uint64_t m_ceStartUs = 0;  // sim-time (us) when this CE started
 
       EventId m_nextWindow;
       EventId m_endOfCurrentWindow;

@@ -217,6 +217,17 @@ static void ResetRtcCounters()
     BlePhy::s_rxCount   = 0;
     // FRAME-ALIGN telemetry.
     g_frameAlignEmitCount = 0;
+    // Round-18 CE duration telemetry: zero all counters.
+    BleLinkManager::s_ceCigCount = 0;
+    BleLinkManager::s_ceBgCount = 0;
+    BleLinkManager::s_ceCigDurSumUs = 0;
+    BleLinkManager::s_ceBgDurSumUs = 0;
+    BleLinkManager::s_ceCigMaxDurUs = 0;
+    BleLinkManager::s_ceBgMaxDurUs = 0;
+    BleLinkManager::s_ceCigPduSum = 0;
+    BleLinkManager::s_ceBgPduSum = 0;
+    BleLinkManager::s_ceCigPreemptCount = 0;
+    BleLinkManager::s_ceCigSkipCount = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -713,6 +724,27 @@ static void PrintRtcResults(const std::string& label)
         std::cout << " frameAlign=on frame_align_emits=" << g_frameAlignEmitCount
                   << " video_interval_us=" << VIDEO_INTERVAL.GetMicroSeconds()
                   << " video_pkt_sz=" << VIDEO_PKT_SZ;
+    }
+    // Round-18 CE duration telemetry.
+    {
+        double cigMean = (BleLinkManager::s_ceCigCount > 0)
+            ? static_cast<double>(BleLinkManager::s_ceCigDurSumUs) / BleLinkManager::s_ceCigCount : 0.0;
+        double bgMean = (BleLinkManager::s_ceBgCount > 0)
+            ? static_cast<double>(BleLinkManager::s_ceBgDurSumUs) / BleLinkManager::s_ceBgCount : 0.0;
+        double cigPduMean = (BleLinkManager::s_ceCigCount > 0)
+            ? static_cast<double>(BleLinkManager::s_ceCigPduSum) / BleLinkManager::s_ceCigCount : 0.0;
+        double bgPduMean = (BleLinkManager::s_ceBgCount > 0)
+            ? static_cast<double>(BleLinkManager::s_ceBgPduSum) / BleLinkManager::s_ceBgCount : 0.0;
+        std::cout << " ce_cig_count=" << BleLinkManager::s_ceCigCount
+                  << " ce_cig_mean_us=" << std::setprecision(1) << cigMean
+                  << " ce_cig_max_us=" << BleLinkManager::s_ceCigMaxDurUs
+                  << " ce_cig_pdu_mean=" << std::setprecision(2) << cigPduMean
+                  << " ce_bg_count=" << BleLinkManager::s_ceBgCount
+                  << " ce_bg_mean_us=" << std::setprecision(1) << bgMean
+                  << " ce_bg_max_us=" << BleLinkManager::s_ceBgMaxDurUs
+                  << " ce_bg_pdu_mean=" << std::setprecision(2) << bgPduMean
+                  << " ce_cig_preempt=" << BleLinkManager::s_ceCigPreemptCount
+                  << " ce_bg_skip=" << BleLinkManager::s_ceCigSkipCount;
     }
     std::cout << "\n";
     std::cout << "===================\n";

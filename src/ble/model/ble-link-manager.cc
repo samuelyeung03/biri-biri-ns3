@@ -51,6 +51,26 @@ namespace ns3 {
 
   void BleLinkManager::PrintCeDiag() {}
 
+  // Round-18 CE telemetry: finalize CE stats when releasing activeLM.
+  void BleLinkManager::RecordCeEnd ()
+  {
+    if (m_ceStartUs == 0) return; // no active CE tracked
+    uint64_t nowUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
+    uint64_t durUs = (nowUs >= m_ceStartUs) ? (nowUs - m_ceStartUs) : 0;
+    if (m_cigManaged) {
+      s_ceCigCount++;
+      s_ceCigDurSumUs += durUs;
+      if (durUs > s_ceCigMaxDurUs) s_ceCigMaxDurUs = durUs;
+      s_ceCigPduSum += m_cePduCount;
+    } else {
+      s_ceBgCount++;
+      s_ceBgDurSumUs += durUs;
+      if (durUs > s_ceBgMaxDurUs) s_ceBgMaxDurUs = durUs;
+      s_ceBgPduSum += m_cePduCount;
+    }
+    m_ceStartUs = 0;
+  }
+
   BleLinkManager::BleLinkManager ()
   {
     NS_LOG_FUNCTION (this);
@@ -982,6 +1002,7 @@ namespace ns3 {
                packet->AddHeader(bmh1);
                this->SetCurrentPacket (packet);
                m_onePacketSend =true;
+               m_cePduCount++; // Round-18: count data PDUs sent in this CE
                if (!m_txCompleteCb.IsNull ())
                  m_txCompleteCb (Ptr<BleLinkManager>(this));
              }
@@ -1090,12 +1111,14 @@ namespace ns3 {
            // Ref: ble-spec-constraints.md line 61.
            if (s_strictCeWindow && remaining < MicroSeconds (1392))
            {
+             RecordCeEnd(); // Round-18 telemetry: strict-window early exit
              this->GetBBManager()->SetActiveLinkManager(0);
              return;
            }
            slotTime = std::min (MicroSeconds (1500), remaining);
            if (slotTime <= MicroSeconds (0))
            {
+             RecordCeEnd(); // Round-18 telemetry: window exhausted
              this->GetBBManager()->SetActiveLinkManager(0);
              return;
            }
@@ -1126,6 +1149,7 @@ namespace ns3 {
        }
        else
        {
+          RecordCeEnd(); // Round-18 telemetry: MD=0 early termination
           this->GetBBManager()->SetActiveLinkManager(0);
        }
      }
@@ -1168,6 +1192,9 @@ namespace ns3 {
              << this->GetBBManager());
 
          SetLastTransmitWindowTime(Simulator::Now());
+         // Round-18 CE telemetry: record start of this CE.
+         m_ceStartUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
+         m_cePduCount = 0;
          m_connEventCounter++;   // advance counter every CE, enabling Instant tracking
          // Slot timeout = CI / numLinks on this node (fair share).
          // For superframe-managed or CIG-managed LMs, use txWindow as the CE bound.
@@ -1286,6 +1313,7 @@ namespace ns3 {
              ->IsInsideLastTransmitWindow(Simulator::Now()));
 
          this->GetBBManager()->GetNetDevice()->NotifyTXWindowSkipped();
+         if (!m_cigManaged) s_ceCigSkipCount++; // Round-18: bg CE skipped (radio busy)
 
          // Supervision-timeout enforcement: count consecutive skipped windows
          // for connected (non-advertising) links and drop the link once the
@@ -1323,6 +1351,7 @@ namespace ns3 {
      BleLinkManager::EndTransmitWindow ()
      {
        NS_LOG_FUNCTION (this);
+       RecordCeEnd(); // Round-18 telemetry
 
        NS_LOG_INFO (this << " End of a TransmitWindow, my Role = "
            << expectedRole << " my link = " 
@@ -1356,6 +1385,8 @@ namespace ns3 {
    void
      BleLinkManager::ForceEndTransmitWindow ()
      {
+       RecordCeEnd(); // Round-18 telemetry
+       s_ceCigPreemptCount++; // preempted by CIG
        if (m_endOfCurrentWindow.IsPending ())
          m_endOfCurrentWindow.Cancel ();
        if (this->GetBBManager()->GetPhy()->GetPendingEndTx().IsPending())
