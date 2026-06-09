@@ -146,6 +146,14 @@ static uint32_t g_seed = 1;
 static uint32_t g_videoKbps = 0;
 static uint32_t g_audioKbps = 0;
 static uint32_t g_maxPeers  = 0;
+
+// FRAME-ALIGN (H-2026-06-09): align video emit interval to path-CE period
+// so each CE carries exactly 1 video PDU (no burst accumulation).
+//   off  — legacy behavior (VIDEO_INTERVAL / VIDEO_PKT_SZ from --videoKbps).
+//   on   — VIDEO_INTERVAL = postRouteCi × 1.25ms; VIDEO_PKT_SZ sized to
+//           maintain videoKbps at that emit rate.
+static std::string g_frameAlign = "off";
+static uint64_t g_frameAlignEmitCount = 0;
 static const ns3::Time AUDIO_ALIGN_SAFE = ns3::MicroSeconds(200);
 static const ns3::Time VIDEO_ALIGN_SAFE = ns3::MicroSeconds(200);
 
@@ -199,6 +207,8 @@ static void ResetRtcCounters()
     BlePhy::s_totalRxNs = 0;
     BlePhy::s_txCount   = 0;
     BlePhy::s_rxCount   = 0;
+    // FRAME-ALIGN telemetry.
+    g_frameAlignEmitCount = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -255,6 +265,7 @@ static void VideoTick()
     Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
+    if (g_frameAlign == "on") ++g_frameAlignEmitCount;
 
     g_videoNextNominal += VIDEO_INTERVAL;
     Time nextFire = g_videoNextNominal;
@@ -682,6 +693,12 @@ static void PrintRtcResults(const std::string& label)
                   << " radio_util_pct=" << std::setprecision(4) << utilPct
                   << " radio_tx_count=" << BlePhy::s_txCount
                   << " radio_rx_count=" << BlePhy::s_rxCount;
+    }
+    // FRAME-ALIGN telemetry.
+    if (g_frameAlign == "on") {
+        std::cout << " frameAlign=on frame_align_emits=" << g_frameAlignEmitCount
+                  << " video_interval_us=" << VIDEO_INTERVAL.GetMicroSeconds()
+                  << " video_pkt_sz=" << VIDEO_PKT_SZ;
     }
     std::cout << "\n";
     std::cout << "===================\n";
@@ -1153,6 +1170,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("maxPeers", "Round-9: per-node BLE peer cap on TC25/TC27 (0=legacy: TC25=5, TC27=4).", g_maxPeers);
     cmd.AddValue("videoKbps","Round-9: video stream offered rate in kbps (0=legacy: 460B/100ms = 36.8 kbps).", g_videoKbps);
     cmd.AddValue("audioKbps","Round-9: audio stream offered rate in kbps (0=legacy: 90B/20ms = 36.0 kbps).", g_audioKbps);
+    cmd.AddValue("frameAlign","FRAME-ALIGN: off | on. When on, VIDEO_INTERVAL = postRouteCi period, 1 PDU per CE.", g_frameAlign);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1183,9 +1201,30 @@ int main(int argc, char* argv[])
         AUDIO_STRIPPED = AUDIO_PKT_SZ + 7;
     }
 
+    // FRAME-ALIGN (H-2026-06-09): when on AND postRouteCi>0 AND videoKbps>0,
+    // override VIDEO_INTERVAL to match the path-CE period so that each CE
+    // carries exactly 1 video PDU — eliminating burst accumulation by
+    // construction. VIDEO_PKT_SZ = totalBytesPerSec / emitsPerSec.
+    if (g_frameAlign == "on") {
+        if (g_tcPostRouteCi == 0 || g_videoKbps == 0) {
+            std::cerr << "--frameAlign=on requires --postRouteCi>0 AND --videoKbps>0\n";
+            return 1;
+        }
+        uint32_t pathCiUs = g_tcPostRouteCi * 1250u; // path CI in microseconds
+        VIDEO_INTERVAL = MicroSeconds(pathCiUs);
+        uint32_t emitsPerSec = 1000000u / pathCiUs;  // e.g. 7500us → 133 emits/s
+        VIDEO_PKT_SZ = (g_videoKbps * 1000u / 8u + emitsPerSec - 1u) / emitsPerSec;
+        VIDEO_STRIPPED = VIDEO_PKT_SZ + 7;
+    }
+
     if (g_videoAlign != "off" && g_videoAlign != "firstHop") {
         std::cerr << "Invalid --videoAlign='" << g_videoAlign
                   << "' (valid: off | firstHop)\n";
+        return 1;
+    }
+    if (g_frameAlign != "off" && g_frameAlign != "on") {
+        std::cerr << "Invalid --frameAlign='" << g_frameAlign
+                  << "' (valid: off | on)\n";
         return 1;
     }
 
@@ -1199,7 +1238,8 @@ int main(int argc, char* argv[])
     std::cout << "[ble-suite-rtc] TC=" << g_tcNum << " phy=" << g_phyMode
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
-              << " videoAlign=" << g_videoAlign << "\n";
+              << " videoAlign=" << g_videoAlign
+              << " frameAlign=" << g_frameAlign << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;
