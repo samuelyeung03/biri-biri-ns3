@@ -12,6 +12,7 @@
 #include "ns3/ble-bb-manager.h"
 #include "ns3/ble-link-manager.h"
 #include "ns3/ble-phy.h"
+#include "ns3/ble-tx-class-tag.h"
 
 #include "../src/protocol/AodvRouting.h"
 #include "../src/protocol/AodvNodeEngine.h"
@@ -253,6 +254,12 @@ static void VideoTick()
     if (g_videoNextNominal == Time(0)) g_videoNextNominal = Simulator::Now();
 
     Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
+    // RACAD-AUDIO: tag video PDUs so relay-side EnqueueClassed can route
+    // them to m_videoQueue. Only when flag is on (no tag at default-off).
+    if (g_racadAudio == "on") {
+        BleTxClassTag tag(BleTxClassTag::VIDEO);
+        pkt->AddPacketTag(tag);
+    }
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
 
@@ -319,6 +326,12 @@ static void AudioTick()
     if (g_audioNextNominal == Time(0)) g_audioNextNominal = Simulator::Now();
 
     Ptr<Packet> pkt = Create<Packet>(AUDIO_PKT_SZ + s_sim.gattOverhead);
+    // RACAD-AUDIO: tag audio PDUs as PRIORITY so relay-side EnqueueClassed
+    // routes them to m_audioQueue for drain-first. Only when flag is on.
+    if (g_racadAudio == "on") {
+        BleTxClassTag tag(BleTxClassTag::PRIORITY);
+        pkt->AddPacketTag(tag);
+    }
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     SendSdu(s_sim.srcNode, s_sim.dstNode, AUDIO_SEQ_BASE + g_audioSeq++, pkt, nowUs);
 
