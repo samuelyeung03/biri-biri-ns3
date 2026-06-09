@@ -215,6 +215,11 @@ static void ResetRtcCounters()
     // change to AODV/AOMDV behavior.
     AodvNodeEngine::s_rerrEmittedTotal  = 0;
     AodvNodeEngine::s_rerrReceivedTotal = 0;
+    // RACAD (H-2026-06-09) telemetry: aggregate counters summed across
+    // all LMs at end-of-run. Pure telemetry; reset between runs to make
+    // per-seed counts meaningful (Pass-A watch-item 6 placement).
+    BleLinkManager::s_racadVideoEvictions = 0;
+    BleLinkManager::s_racadAudioDrains    = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -706,6 +711,11 @@ static void PrintRtcResults(const std::string& label)
               << " videoAlign=" << g_videoAlign
               << " rerr_emit=" << AodvNodeEngine::s_rerrEmittedTotal
               << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal
+              << " racad=" << g_racad
+              << " videoRelayCap=" << g_videoRelayCap
+              << " racadAudioPromote=" << g_racadAudioPromote
+              << " racad_video_evictions=" << BleLinkManager::s_racadVideoEvictions
+              << " racad_audio_drains=" << BleLinkManager::s_racadAudioDrains
               << "\n";
     std::cout << "===================\n";
 }
