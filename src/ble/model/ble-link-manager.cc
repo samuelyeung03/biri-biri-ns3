@@ -1085,8 +1085,63 @@ namespace ns3 {
            slotTime = std::min (MicroSeconds (1500), remaining);
            if (slotTime <= MicroSeconds (0))
            {
-             this->GetBBManager()->SetActiveLinkManager(0);
-             return;
+             // Budget fully exhausted — check MD-EXTEND or terminate.
+             bool extended = false;
+             if (s_mdExtendEnabled && m_cigManaged && !m_queue->IsEmpty ())
+             {
+               uint64_t extendedUs = elapsed.GetMicroSeconds ()
+                                   - GetTransmitWindowSize ().GetMicroSeconds ();
+               if (extendedUs < s_mdExtendMaxUs)
+               {
+                 Time untilNext = this->GetBBManager()->GetMinTimeUntilNextAnyCe (
+                     Ptr<BleLinkManager>(this));
+                 if (untilNext > MicroSeconds (1500))
+                 {
+                   if (!m_currentCeExtended)
+                   {
+                     s_mdExtensions++;
+                     m_currentCeExtended = true;
+                   }
+                   s_mdExtraPdus++;
+                   slotTime = MicroSeconds (1500);
+                   extended = true;
+                 }
+               }
+             }
+             if (!extended)
+             {
+               this->GetBBManager()->SetActiveLinkManager(0);
+               return;
+             }
+           }
+           else if (slotTime < MicroSeconds (1500) && s_mdExtendEnabled
+                    && m_cigManaged && !m_queue->IsEmpty ())
+           {
+             // Remaining budget < 1500us but > 0: not enough for a full PDU
+             // round-trip. Without extension, EndTransmitWindow will fire
+             // before the slave can respond, wasting this last window. Check
+             // MD-EXTEND: if idle airtime is available, extend to a full 1500us
+             // so one more PDU exchange can complete.
+             uint64_t extendedUs = elapsed.GetMicroSeconds ()
+                                 - GetTransmitWindowSize ().GetMicroSeconds ();
+             // extendedUs may underflow if elapsed < txWinSize; clamp to 0.
+             if (elapsed <= GetTransmitWindowSize ())
+               extendedUs = 0;
+             if (extendedUs < s_mdExtendMaxUs)
+             {
+               Time untilNext = this->GetBBManager()->GetMinTimeUntilNextAnyCe (
+                   Ptr<BleLinkManager>(this));
+               if (untilNext > MicroSeconds (1500))
+               {
+                 if (!m_currentCeExtended)
+                 {
+                   s_mdExtensions++;
+                   m_currentCeExtended = true;
+                 }
+                 s_mdExtraPdus++;
+                 slotTime = MicroSeconds (1500);
+               }
+             }
            }
          }
          else
@@ -1150,6 +1205,7 @@ namespace ns3 {
          // Reset supervision-timeout counter: this window succeeded, so the
          // BLE spec requires the counter to restart from zero.
          m_missedWindowCount = 0;
+         m_currentCeExtended = false;  // MD-EXTEND: reset per-CE extension flag
 
          NS_LOG_INFO (this << " Start of a TransmitWindow, my Role = " 
              << expectedRole << " my state = " << GetState() 

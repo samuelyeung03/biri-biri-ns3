@@ -78,6 +78,14 @@ namespace ns3 {
       static TypeId GetTypeId (void);
       static void PrintCeDiag();
 
+      // ── MD-EXTEND: dynamic CE extension via More Data bit ──────────────
+      // Config statics (set once from ble-suite-rtc.cc post-CLI-parse).
+      inline static bool     s_mdExtendEnabled = false;
+      inline static uint32_t s_mdExtendMaxUs   = 3500;
+      // Telemetry counters (zeroed by ResetRtcCounters before each seed).
+      inline static uint64_t s_mdExtensions    = 0;  // CEs that got >=1 extension
+      inline static uint64_t s_mdExtraPdus     = 0;  // total extra PDUs across extensions
+
       void SetState(State state);
       State GetState();
 
@@ -293,8 +301,9 @@ namespace ns3 {
       // set to false by the SetLastTimeConnectionEstablished()
       // function, set to true by SetLastTransmitWindowTime ()
       bool m_firstTransmitWindowDone;
-      bool m_cigManaged = false;    // true ⇒ PrepareNextTransmitWindow is a no-op
-      bool m_superframeManaged = false; // true ⇒ driven by superframe scheduler
+      bool m_cigManaged = false;    // true => PrepareNextTransmitWindow is a no-op
+      bool m_superframeManaged = false; // true => driven by superframe scheduler
+      bool m_currentCeExtended = false; // MD-EXTEND: true once extension fires in this CE
       Callback<void, Ptr<BleLinkManager>> m_txCompleteCb;
 
       EventId m_nextWindow;
