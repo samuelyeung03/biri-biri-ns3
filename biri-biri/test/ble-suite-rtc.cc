@@ -12,6 +12,8 @@
 #include "ns3/ble-bb-manager.h"
 #include "ns3/ble-link-manager.h"
 #include "ns3/ble-phy.h"
+#include "ns3/ble-tx-class-tag.h"
+#include "ns3/ble-tx-frame-tag.h"
 
 #include "../src/protocol/AodvRouting.h"
 #include "../src/protocol/AodvNodeEngine.h"
@@ -267,6 +269,18 @@ static void VideoTick()
     if (g_videoNextNominal == Time(0)) g_videoNextNominal = Simulator::Now();
 
     Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
+    // RACAD (H-2026-06-09): stamp video class + frame_id tags on the SDU
+    // when the master flag is on. The frag loop in BleBBManager re-stamps
+    // both tags onto each fragment so a multi-PDU frame can be evicted as
+    // a group at a saturated relay LM. Tags are NEVER attached when
+    // g_racad="off" → byte-identical legacy: the LM observes no class /
+    // frame info and falls back to the single-FIFO `m_queue` path.
+    if (g_racad == "on") {
+        BleTxClassTag classTag (BleTxClassTag::VIDEO);
+        BleTxFrameTag frameTag (g_videoSeq);
+        pkt->AddPacketTag (classTag);
+        pkt->AddPacketTag (frameTag);
+    }
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
 
@@ -333,6 +347,16 @@ static void AudioTick()
     if (g_audioNextNominal == Time(0)) g_audioNextNominal = Simulator::Now();
 
     Ptr<Packet> pkt = Create<Packet>(AUDIO_PKT_SZ + s_sim.gattOverhead);
+    // RACAD (H-2026-06-09): stamp audio class tag (PRIORITY) on the SDU
+    // when the master flag is on. Audio is single-PDU at all supported
+    // bitrates (A=80 kbps -> 200 B << MAX_FRAG_DATA=240 B) so frame_id is
+    // not load-bearing for audio; we still stamp the class tag so the LM
+    // routes audio into the priority virtual queue. Tags are NEVER
+    // attached when g_racad="off" → byte-identical legacy.
+    if (g_racad == "on") {
+        BleTxClassTag classTag (BleTxClassTag::PRIORITY);
+        pkt->AddPacketTag (classTag);
+    }
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     SendSdu(s_sim.srcNode, s_sim.dstNode, AUDIO_SEQ_BASE + g_audioSeq++, pkt, nowUs);
 
