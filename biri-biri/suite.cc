@@ -1,4 +1,4 @@
-// Entry point for the biri-biri mesh test suite.
+// Entry point for the cis mesh test suite.
 //
 // Test groups:
 //   1. Proof tests     — 1-hop and 2-hop BLE delivery validation
@@ -7,8 +7,8 @@
 //   4. Mobility        — flood vs AODV under node movement
 //   5. Stress tests    — high density, high mobility, sparse topology
 //
-// Build:  ./ns3 build biri-biri/suite
-// Run:    ./ns3 run biri-biri/suite 2>&1 | tee results.txt
+// Build:  ./ns3 build cis/suite
+// Run:    ./ns3 run cis/suite 2>&1 | tee results.txt
 // Parse:  grep '^RESULT' results.txt
 
 #include "../ble-common.h"

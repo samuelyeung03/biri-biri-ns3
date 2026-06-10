@@ -24,7 +24,7 @@ public:
         uint32_t maxTtl            = 10;
         uint32_t clmMax            = 0;
         uint32_t postRouteCiUnits  = 0;
-        bool     biriBiri          = false;
+        bool     cis          = false;
         bool     superframe        = false;
         bool     debugVerbose      = false;
         RoutingMode mode           = RoutingMode::AODV;
@@ -86,7 +86,7 @@ private:
 
     // Source-side CI-reduce TLV emitter. Mirrors legacy
     // my-ble-test.cc:1453-1465 SendAodvCiReduce. Fires once per route-commit
-    // when m_cfg.biriBiri && m_cfg.postRouteCiUnits > 0 && self == src.
+    // when m_cfg.cis && m_cfg.postRouteCiUnits > 0 && self == src.
     // Idempotent at the receiver side (UpdateLinkCI is set-not-add).
     void SendCiReduce(uint32_t dst);
 
@@ -141,6 +141,6 @@ private:
     // onPathInstall and not yet fired onPathTeardown. Used by HandleRerr
     // to know which destinations need a teardown on route invalidation,
     // and by HandleRrep to suppress duplicate installs on a re-discovery.
-    // Default-empty when m_cfg.biriBiri is false (insertion is gated).
+    // Default-empty when m_cfg.cis is false (insertion is gated).
     std::unordered_set<uint32_t> m_highwayInstalled;
 };

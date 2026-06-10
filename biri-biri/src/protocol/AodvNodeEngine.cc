@@ -439,7 +439,7 @@ void AodvNodeEngine::HandleRrep(Ptr<Packet> pkt)
         }
         if (discoveryCompleted)
         {
-            // Highway gate: when biribiri && postRouteCiUnits > 0, the
+            // Highway gate: when cis && postRouteCiUnits > 0, the
             // legacy semantics (my-ble-test.cc:2095-2126) are:
             //   1. Upgrade path to CIS (UpgradePathToCis) and send the
             //      CI-reduce TLV (SendAodvCiReduce) BEFORE flushing
@@ -451,7 +451,7 @@ void AodvNodeEngine::HandleRrep(Ptr<Packet> pkt)
             //      does the delayed flush (postRouteCiUnits>0 branch)
             //      OR the immediate flush, never both.
             const bool highwayGate =
-                m_cfg.biriBiri && m_cfg.postRouteCiUnits > 0;
+                m_cfg.cis && m_cfg.postRouteCiUnits > 0;
 
             if (highwayGate)
             {
@@ -546,7 +546,7 @@ void AodvNodeEngine::HandleRerr(Ptr<Packet> pkt)
     if (hIt != m_highwayInstalled.end())
     {
         m_highwayInstalled.erase(hIt);
-        if (m_cfg.biriBiri && m_cfg.postRouteCiUnits > 0 && onPathTeardown)
+        if (m_cfg.cis && m_cfg.postRouteCiUnits > 0 && onPathTeardown)
             onPathTeardown(hdr.GetUnreachDst());
     }
 }

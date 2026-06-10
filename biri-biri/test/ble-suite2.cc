@@ -77,13 +77,13 @@ static void InstallBleNodes(const BleConfig& ble, const SimConfig& sim)
 int main(int argc, char* argv[])
 {
     uint32_t globalCi   = 40;
-    bool     biriBiri   = false;
+    bool     cis   = false;
     uint32_t simTimeSec = 30;
     uint32_t pktSz      = 200;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("globalCi",   "CI in 1.25ms units", globalCi);
-    cmd.AddValue("biriBiri",   "Enable pipeline path upgrade", biriBiri);
+    cmd.AddValue("cis",   "Enable pipeline path upgrade", cis);
     cmd.AddValue("simTime",    "Simulation time (s)", simTimeSec);
     cmd.AddValue("packetSize", "Payload bytes", pktSz);
     cmd.Parse(argc, argv);
@@ -96,7 +96,7 @@ int main(int argc, char* argv[])
     s_ble.noLoss            = true;
     s_ble.txWindowMs        = 2.5;
     s_ble.maxConn           = 2;
-    s_ble.biriBiri          = biriBiri;
+    s_ble.cis          = cis;
     s_ble.bgCiMult          = 0.0;
 
     s_sim.nNodes        = 4;
@@ -135,7 +135,7 @@ int main(int argc, char* argv[])
     InstallBleNodes(s_ble, s_sim);
 
     std::cout << "[suite2] globalCi=" << ciMs << "ms"
-              << "  biriBiri=" << biriBiri
+              << "  cis=" << cis
               << "  dataStartTime=" << dataStartTime << "s\n";
 
     Simulator::Schedule(MilliSeconds(200), []() {
@@ -164,7 +164,7 @@ int main(int argc, char* argv[])
                     ? s_latencySumUs / s_delivered / 1000.0 : 0.0;
 
     std::string label = "Suite2_CI_" + std::to_string((int)(ciMs * 10) / 10)
-                      + "ms" + (biriBiri ? "_Biribiri" : "");
+                      + "ms" + (cis ? "_CIS" : "");
 
     std::cout << "\n[suite2] Per-hop relay stats:\n";
     for (uint32_t i = 0; i < s_sim.nNodes; ++i)
@@ -172,7 +172,7 @@ int main(int argc, char* argv[])
 
     std::cout << "\n=== RESULTS: Suite2 ===\n"
               << "  CI            : " << ciMs << " ms\n"
-              << "  Biribiri      : " << (biriBiri ? "yes" : "no") << "\n"
+              << "  CIS      : " << (cis ? "yes" : "no") << "\n"
               << "  Pkts sent     : " << sent << "\n"
               << "  Pkts delivered: " << s_delivered << "\n"
               << "  PDR           : " << std::fixed << std::setprecision(1)

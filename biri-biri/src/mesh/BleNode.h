@@ -321,7 +321,7 @@ public:
     {
         using namespace ns3;
         if (path.size() < 2) return;
-        if (!m_ble.biriBiri || m_ble.postRouteCiUnits == 0) return;
+        if (!m_ble.cis || m_ble.postRouteCiUnits == 0) return;
 
         uint32_t ciUnits = (m_ble.postRouteCiUnits > 0)
                          ? m_ble.postRouteCiUnits
@@ -518,7 +518,7 @@ public:
             AodvNodeEngine::Config cfg;
             cfg.connIntervalUnits = m_ble.connIntervalUnits;
             cfg.maxTtl            = m_sim.ttl;
-            cfg.biriBiri          = m_ble.biriBiri;
+            cfg.cis          = m_ble.cis;
             cfg.clmMax            = m_ble.clmMax;
             cfg.postRouteCiUnits  = m_ble.postRouteCiUnits;
             cfg.mode              = static_cast<RoutingMode>(m_sim.routingMode);
@@ -535,7 +535,7 @@ public:
             AodvNodeEngine::Config acfg;
             acfg.connIntervalUnits = m_ble.connIntervalUnits;
             acfg.maxTtl            = m_sim.ttl;
-            acfg.biriBiri          = m_ble.biriBiri;
+            acfg.cis          = m_ble.cis;
             acfg.clmMax            = m_ble.clmMax;
             acfg.postRouteCiUnits  = m_ble.postRouteCiUnits;
             // Cluster's data substrate runs in AOMDV mode (matches the
@@ -566,9 +566,9 @@ public:
             };
 
         // Highway (CIS-pipeline) install + teardown wiring. Engine fires
-        // these only when m_cfg.biriBiri && m_cfg.postRouteCiUnits > 0;
+        // these only when m_cfg.cis && m_cfg.postRouteCiUnits > 0;
         // BleNode methods themselves re-check the gate so a stray callback
-        // wire-up cannot install on the default-off arm. With biriBiri=false
+        // wire-up cannot install on the default-off arm. With cis=false
         // engine never invokes these, so the node-side code is dead — pre-
         // port byte-identity preserved.
         m_routingEngine->onPathInstall =

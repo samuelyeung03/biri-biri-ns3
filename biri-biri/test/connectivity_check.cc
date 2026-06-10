@@ -1,5 +1,5 @@
 // connectivity_check.cc — Fast BFS connectivity test (no PHY simulation)
-// Replicates topology generation from biri-biri/test/my-ble-test.cc and checks
+// Replicates topology generation from cis/test/my-ble-test.cc and checks
 // whether node 0 can reach node N-1 via BFS on the constructed link graph.
 //
 // Matches my-ble-test.cc defaults exactly:

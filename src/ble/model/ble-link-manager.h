@@ -137,7 +137,7 @@ namespace ns3 {
       void SetConnSupervisionTimeout (Time connSupervisionTimeout);
 
       // CIS support: cancel any pending window timer and start a CE immediately.
-      // Used by the --biri-biri CIS path upgrade to trigger on-demand forwarding.
+      // Used by the --cis CIS path upgrade to trigger on-demand forwarding.
       void TriggerWindowNow ();
 
       // PHY update procedure (BLE 5.x Vol 6, Part B §5.1.10).

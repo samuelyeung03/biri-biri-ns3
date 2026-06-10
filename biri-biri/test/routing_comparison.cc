@@ -3,8 +3,8 @@
 // Compares: Flood, AODV, ZRP, Clustering
 // Each config runs with a single RNG seed (parallelized externally).
 //
-// Build:  ./ns3 build biri-biri/test/routing_comparison
-// Run:    ./build/scratch/biri-biri/test/ns3-dev-routing_comparison-optimized --group=1 --seed=1
+// Build:  ./ns3 build cis/test/routing_comparison
+// Run:    ./build/scratch/cis/test/ns3-dev-routing_comparison-optimized --group=1 --seed=1
 //
 // NO dependency on ble-common.h — uses per-node engines directly.
 //

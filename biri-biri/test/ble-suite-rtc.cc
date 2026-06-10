@@ -97,7 +97,7 @@ static uint32_t g_tcNum      = 1;
 static uint32_t g_phyMode    = 2;
 static uint32_t g_tcCi       = 6;
 static bool     g_tcNoise    = true;
-static bool     g_tcBiribiri = false;
+static bool     g_tcCis = false;
 static bool     g_tcNoCig    = false;  // PATH-BUDGET-ISOLATE: skip StartCig in
                                        // UpgradePathToCis. Path uses regular
                                        // scheduler at reduced CI with budget-
@@ -105,7 +105,7 @@ static bool     g_tcNoCig    = false;  // PATH-BUDGET-ISOLATE: skip StartCig in
 static uint32_t g_tcPostRouteCi = 0;  // HWY-MODPORT: per-link post-route CI in
                                        // 1.25 ms units. 0 = disabled (default,
                                        // preserves byte-identity). When >0 AND
-                                       // g_tcBiribiri=true, the highway gate
+                                       // g_tcCis=true, the highway gate
                                        // (CI-reduce TLV + CIS pipeline install)
                                        // fires on the engine-side discovery
                                        // commit.
@@ -348,7 +348,7 @@ static void VideoTick()
                     // Use path-CI stride when CIG-managed (postRouteCi),
                     // otherwise fall back to bg-CI. Fixes anchor-walk stepping
                     // at 150ms instead of 7.5ms on CIG paths.
-                    uint32_t ciUnits = (g_tcBiribiri && g_tcPostRouteCi > 0)
+                    uint32_t ciUnits = (g_tcCis && g_tcPostRouteCi > 0)
                                        ? g_tcPostRouteCi
                                        : s_ble.connIntervalUnits;
                     Time ci   = MicroSeconds(ciUnits * 1250u);
@@ -420,7 +420,7 @@ static void AudioTick()
                     // Use path-CI stride when CIG-managed (postRouteCi),
                     // otherwise fall back to bg-CI. Fixes anchor-walk stepping
                     // at 150ms instead of 7.5ms on CIG paths.
-                    uint32_t ciUnits = (g_tcBiribiri && g_tcPostRouteCi > 0)
+                    uint32_t ciUnits = (g_tcCis && g_tcPostRouteCi > 0)
                                        ? g_tcPostRouteCi
                                        : s_ble.connIntervalUnits;
                     Time ci   = MicroSeconds(ciUnits * 1250u);
@@ -534,7 +534,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     // per-TC link-creation loop's local maxPeers (TC25/TC27) for the
     // non-path scheduler to land slots at the same step.
     s_ble.maxConn           = (g_maxPeers > 0) ? g_maxPeers : 4u;
-    s_ble.biriBiri          = g_tcBiribiri;
+    s_ble.cis          = g_tcCis;
     s_ble.noCig             = g_tcNoCig;
     s_ble.postRouteCiUnits  = g_tcPostRouteCi;
     s_ble.bgCoalesceM       = g_bgCoalesceM;
@@ -671,7 +671,7 @@ static void PrintRtcResults(const std::string& label)
 
     std::cout << "\n=== RTC RESULTS: " << label << " ===\n";
     std::cout << "  PHY=" << phyName << "  CI=" << (g_tcCi * 1.25) << "ms"
-              << "  noise=" << g_tcNoise << "  biribiri=" << g_tcBiribiri
+              << "  noise=" << g_tcNoise << "  cis=" << g_tcCis
               << "  noCig=" << g_tcNoCig
               << "  clm=" << g_tcClm << "\n";
 
@@ -915,7 +915,7 @@ static void SetupTC10() { CommonSetup(3, 30); g_enableVideo = g_enableAudio = tr
     uint32_t ci = (g_tcRun == "B") ? 40u : g_tcCi; g_tcCi = ci; s_ble.connIntervalUnits = ci;
     SetupLinearChain(3, g_tcDistance, ci, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC11() { CommonSetup(4, 30); g_enableVideo = g_enableAudio = true;
-    g_tcBiribiri = true; s_ble.biriBiri = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
+    g_tcCis = true; s_ble.cis = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
     SetupLinearChain(4, g_tcDistance, 6, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC12() { CommonSetup(3, 30); g_enableIdr = true; g_enableVideo = false;
     g_tcCi = 6; s_ble.connIntervalUnits = 6;
@@ -962,7 +962,7 @@ static void SetupTC15() { CommonSetup(9, 30);
 }
 static void SetupTC16() { CommonSetup(4, 30);
     g_enableVideo = g_enableAudio = g_enablePing = true;
-    g_tcBiribiri = true; s_ble.biriBiri = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
+    g_tcCis = true; s_ble.cis = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
     SetupLinearChain(4, g_tcDistance, 6, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic();
 }
 
@@ -1018,7 +1018,7 @@ static void SetupTC23() { CommonSetup(3, 30); g_enableAudio = true;
 
 // ── GROUP H: Scalability ─────────────────────────────────────────────────
 static void SetupTC24() { CommonSetup(6, 30); g_enableVideo = true;
-    g_tcBiribiri = true; s_ble.biriBiri = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
+    g_tcCis = true; s_ble.cis = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
     SetupLinearChain(6, g_tcDistance, 6, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC25() {
     uint32_t nNodes = 20; CommonSetup(nNodes, 60);
@@ -1112,7 +1112,7 @@ static void SetupTC26() {
     //   --phy=2       → 2M PHY
     //   --simTime=…   → CommonSetup picks 30 s by default
     //   --routing=2   → AOMDV (the round-1 default)
-    //   biribiri=off  (this is the analogue of TC10, not TC11)
+    //   cis=off  (this is the analogue of TC10, not TC11)
     if (g_tcHops < 1) g_tcHops = 5;          // sensible default for the master plan
     uint32_t n = g_tcHops + 1;
     CommonSetup(n, 40);
@@ -1132,7 +1132,7 @@ static void SetupTC27() {
     // Master plan: scale a winning hypothesis (e.g., AAS) from H=5 chain
     // (TC26) to a realistic 50-node random topology.
     //   --ci=12             → CI=15 ms baseline
-    //   --ci=6 --biribiri=true → CI=7.5 ms biribiri=on (secondary regime)
+    //   --ci=6 --cis=true → CI=7.5 ms cis=on (secondary regime)
     //   --phy=2             → 2M PHY (default for the master plan)
     //   --routing=2         → AOMDV
     //   --simTime=…         → CommonSetup picks 60 s by default for this TC
@@ -1258,9 +1258,9 @@ int main(int argc, char* argv[])
     cmd.AddValue("phy",      "PHY mode (1/2/8)",          g_phyMode);
     cmd.AddValue("ci",       "CI in 1.25ms units",        g_tcCi);
     cmd.AddValue("noise",    "Enable PHY noise",          g_tcNoise);
-    cmd.AddValue("biribiri", "Enable pipeline path upgrade", g_tcBiribiri);
+    cmd.AddValue("cis", "Enable pipeline path upgrade", g_tcCis);
     cmd.AddValue("noCig",   "Skip CIG in UpgradePathToCis (path uses regular scheduler)", g_tcNoCig);
-    cmd.AddValue("postRouteCi", "HWY-MODPORT: per-link post-route CI in 1.25ms units (0=disabled). Highway fires only when biribiri=true AND postRouteCi>0.", g_tcPostRouteCi);
+    cmd.AddValue("postRouteCi", "HWY-MODPORT: per-link post-route CI in 1.25ms units (0=disabled). Highway fires only when cis=true AND postRouteCi>0.", g_tcPostRouteCi);
     cmd.AddValue("clm",      "CLM max flows",             g_tcClm);
     cmd.AddValue("run",      "Run variant A or B",        g_tcRun);
     cmd.AddValue("distance", "Node spacing (m)",          g_tcDistance);

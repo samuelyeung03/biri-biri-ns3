@@ -23,7 +23,7 @@
 //   ./ns3 run ble-tput-test              # full 1M vs 2M comparison
 //   ./ns3 run "ble-tput-test --ci=6"     # CI=7.5ms only
 //
-// All routing/mesh logic lives in biri-biri/src/. This file only contains:
+// All routing/mesh logic lives in cis/src/. This file only contains:
 //   - BLE settings and parameters
 //   - ns-3 simulation setup (node placement, HCI connection, scheduling)
 //   - Test harness (collecting results, printing output)

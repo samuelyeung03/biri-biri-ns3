@@ -1,4 +1,4 @@
-// Entry point for the biri-biri mesh test suite.
+// Entry point for the cis mesh test suite.
 //
 // Test groups:
 //   1. Proof tests     — 1-hop and 2-hop BLE delivery validation
@@ -8,10 +8,10 @@
 //   5. Stress tests    — high density, high mobility, sparse topology
 //   6. Max throughput  — flood vs AODV vs AODV+postci (60s window)
 //
-// Build:   ./ns3 build biri-biri/test/suite
-// Run all: ./ns3 run biri-biri/test/suite 2>&1 | tee results.txt
+// Build:   ./ns3 build cis/test/suite
+// Run all: ./ns3 run cis/test/suite 2>&1 | tee results.txt
 // Parallel (uses all cores):
-//   EXE=./build/scratch/biri-biri/test/ns3-dev-test_suite-default
+//   EXE=./build/scratch/cis/test/ns3-dev-test_suite-default
 //   for g in 1 2 3 4 5 6; do $EXE --group=$g >results_g$g.txt 2>&1 & done; wait
 //   grep '^RESULT' results_g*.txt | sort -t= -k2,2
 
