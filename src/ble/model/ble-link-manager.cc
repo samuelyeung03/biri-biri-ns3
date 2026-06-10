@@ -1106,27 +1106,37 @@ namespace ns3 {
          Time slotTime;
          if (m_superframeManaged || m_cigManaged)
          {
-           // Extend by one PDU round-trip, but cap total CE at txWindow.
-           Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
-           Time remaining = GetTransmitWindowSize () - elapsed;
-           // STRICT CE WINDOW: pre-check whether the MAX possible PDU
-           // round-trip (251B DLE payload on 2M PHY = 1392us) fits in
-           // remaining time.  Conservative: never starts a PDU that might
-           // overshoot.  Formula: TX(262B@2M)=1048us + T_IFS(150) +
-           // TX_ack(44us@2M) + T_IFS(150) = 1392us.
-           // Ref: ble-spec-constraints.md line 61.
-           if (s_strictCeWindow && remaining < MicroSeconds (1392))
+           // ZEPHYR-CE-TERM: CIG-managed CEs skip the hard time check entirely.
+           // CE terminates only via MD=0 (outer else) or CIG ticker preemption
+           // (ForceEndTransmitWindow). Matches real Zephyr controller behavior.
+           if (s_zephyrCeTerm && m_cigManaged)
            {
-             RecordCeEnd(); // Round-18 telemetry: strict-window early exit
-             this->GetBBManager()->SetActiveLinkManager(0);
-             return;
+             slotTime = MicroSeconds (1500);
            }
-           slotTime = std::min (MicroSeconds (1500), remaining);
-           if (slotTime <= MicroSeconds (0))
+           else
            {
-             RecordCeEnd(); // Round-18 telemetry: window exhausted
-             this->GetBBManager()->SetActiveLinkManager(0);
-             return;
+             // Extend by one PDU round-trip, but cap total CE at txWindow.
+             Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
+             Time remaining = GetTransmitWindowSize () - elapsed;
+             // STRICT CE WINDOW: pre-check whether the MAX possible PDU
+             // round-trip (251B DLE payload on 2M PHY = 1392us) fits in
+             // remaining time.  Conservative: never starts a PDU that might
+             // overshoot.  Formula: TX(262B@2M)=1048us + T_IFS(150) +
+             // TX_ack(44us@2M) + T_IFS(150) = 1392us.
+             // Ref: ble-spec-constraints.md line 61.
+             if (s_strictCeWindow && remaining < MicroSeconds (1392))
+             {
+               RecordCeEnd(); // Round-18 telemetry: strict-window early exit
+               this->GetBBManager()->SetActiveLinkManager(0);
+               return;
+             }
+             slotTime = std::min (MicroSeconds (1500), remaining);
+             if (slotTime <= MicroSeconds (0))
+             {
+               RecordCeEnd(); // Round-18 telemetry: window exhausted
+               this->GetBBManager()->SetActiveLinkManager(0);
+               return;
+             }
            }
          }
          else

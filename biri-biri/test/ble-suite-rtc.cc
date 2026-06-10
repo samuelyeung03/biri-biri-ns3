@@ -163,6 +163,9 @@ static uint64_t g_frameAlignEmitCount = 0;
 // CE if remaining time < 1200us (one full PDU RT at 244B/2M). Prevents
 // window overshoot. Default "off" preserves legacy 3-PDU/CE at 200B.
 static std::string g_strictCeWindow = "off";
+// ZEPHYR-CE-TERM: when "on", CIG-managed CEs skip time-based termination
+// and run until MD=0 or CIG ticker preemption. Default "off" preserves legacy.
+static std::string g_zephyrCe = "off";
 // FRAME-ALIGN multi-PDU: how many PDUs to emit per VideoTick. Computed at
 // setup based on CE window size, payload, and strictCeWindow setting.
 static uint32_t g_frameAlignPdusPerCe = 1;
@@ -1252,6 +1255,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("frameAlign","FRAME-ALIGN: off | on. When on, VIDEO_INTERVAL = postRouteCi period, 1 PDU per CE.", g_frameAlign);
     cmd.AddValue("frameAlignPdus","FRAME-ALIGN PDU override: 0=auto-compute from videoKbps; N>0=force N PDUs per emit.", g_frameAlignPdusOverride);
     cmd.AddValue("strictCeWindow","Strict CE window: off | on. When on, terminate CE if <1392us remains (max PDU RT at DLE 251B 2M PHY).", g_strictCeWindow);
+    cmd.AddValue("zephyrCe","ZEPHYR-CE-TERM: off | on. When on, CIG-managed CEs run until MD=0 or CIG ticker preempt (no hard time cap).", g_zephyrCe);
     cmd.AddValue("bgCoalesce","BG-COALESCE: 0=off; N>0 → every N-th CIG fire is a bg-maintenance window (CIS-WIDE enabled). Typical: 20.", g_bgCoalesceM);
     cmd.Parse(argc, argv);
 
@@ -1372,6 +1376,13 @@ int main(int argc, char* argv[])
     }
     // Wire strictCeWindow flag to the BLE link-layer static.
     BleLinkManager::s_strictCeWindow = (g_strictCeWindow == "on");
+    if (g_zephyrCe != "off" && g_zephyrCe != "on") {
+        std::cerr << "Invalid --zephyrCe='" << g_zephyrCe
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    // Wire zephyrCe flag to the BLE link-layer static.
+    BleLinkManager::s_zephyrCeTerm = (g_zephyrCe == "on");
 
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;
@@ -1386,6 +1397,7 @@ int main(int argc, char* argv[])
               << " videoAlign=" << g_videoAlign
               << " frameAlign=" << g_frameAlign
               << " strictCeWindow=" << g_strictCeWindow
+              << " zephyrCe=" << g_zephyrCe
               << " bgCoalesce=" << g_bgCoalesceM << "\n";
 
     switch (g_tcNum) {

@@ -84,6 +84,10 @@ namespace ns3 {
       // starting the next exchange. Prevents the last PDU from overshooting
       // the window. Default false preserves legacy behavior.
       inline static bool s_strictCeWindow = false;
+      // ZEPHYR-CE-TERM: when true, CIG-managed CEs skip the hard time check
+      // and run until MD=0 or CIG ticker preemption. Default false preserves
+      // legacy adaptive-window termination.
+      inline static bool s_zephyrCeTerm = false;
 
       // ── Round-18 CE duration telemetry (pure instrumentation) ─────────
       // Aggregates across all LMs. Reset externally via ResetRtcCounters.
