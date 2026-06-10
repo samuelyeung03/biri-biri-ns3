@@ -79,13 +79,13 @@ static void InstallBleNodes(const BleConfig& ble, const SimConfig& sim)
 int main(int argc, char* argv[])
 {
     uint32_t numBgPeers  = 2;
-    bool     biriBiri    = false;
+    bool     cis         = false;
     uint32_t simTimeSec  = 20;
     uint32_t pktSz       = 200;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("numBgPeers", "Background peers on relay N1 (1-6)", numBgPeers);
-    cmd.AddValue("biribiri",   "0=Standard, 1=Biribiri", biriBiri);
+    cmd.AddValue("cis",        "0=Standard, 1=CIS pipeline", cis);
     cmd.AddValue("simTime",    "Simulation time (s)", simTimeSec);
     cmd.AddValue("packetSize", "Payload bytes", pktSz);
     cmd.Parse(argc, argv);
@@ -97,8 +97,8 @@ int main(int argc, char* argv[])
     const uint32_t CI_STANDARD = 40;
     const uint32_t CI_AUDIO    = 6;
     const uint32_t CI_DEEP_SLP = 800;
-    uint32_t dataCi = biriBiri ? CI_AUDIO    : CI_STANDARD;
-    uint32_t bgCi   = biriBiri ? CI_DEEP_SLP : CI_STANDARD;
+    uint32_t dataCi = cis ? CI_AUDIO    : CI_STANDARD;
+    uint32_t bgCi   = cis ? CI_DEEP_SLP : CI_STANDARD;
     double dataStartTime = 2.0;
 
     s_sim.sourceInterval = MilliSeconds(5.0);
@@ -107,7 +107,7 @@ int main(int argc, char* argv[])
     s_ble.noLoss            = true;
     s_ble.txWindowMs        = 2.5;
     s_ble.maxConn           = numBgPeers + 2;
-    s_ble.biriBiri          = biriBiri;
+    s_ble.cis               = cis;
     s_ble.bgCiMult          = 0.0;
 
     s_sim.nNodes        = nNodes;
@@ -163,7 +163,7 @@ int main(int argc, char* argv[])
     std::cout << "[suite4] numBgPeers=" << numBgPeers
               << "  dataCi=" << (dataCi * 1.25) << "ms"
               << "  bgCi=" << (bgCi * 1.25) << "ms"
-              << "  biriBiri=" << biriBiri
+              << "  cis=" << cis
               << "  maxSlotsAudio=" << maxSlotsAudio
               << "  MS=" << MS << "\n";
 
@@ -190,7 +190,7 @@ int main(int argc, char* argv[])
 
     std::cout << "\n[suite4] Throughput Ceiling Results:\n";
     std::cout << "  numBgPeers    : " << numBgPeers << "\n";
-    std::cout << "  RunType       : " << (biriBiri ? "Biribiri" : "Standard") << "\n";
+    std::cout << "  RunType       : " << (cis ? "CIS" : "Standard") << "\n";
     std::cout << "  data_CI       : " << (dataCi * 1.25) << " ms\n";
     std::cout << "  bg_CI         : " << (bgCi * 1.25) << " ms\n";
     std::cout << "  pkts_tx       : " << s_ctx->sourceSeq << "\n";
@@ -200,11 +200,11 @@ int main(int argc, char* argv[])
     std::cout << "  N1 txWinSkip  : " << n1Skip << "\n";
     std::cout << "  N1 txDrop     : " << n1Drop << "\n";
 
-    std::string label = std::string("Suite4_") + (biriBiri ? "Biribiri" : "Standard")
+    std::string label = std::string("Suite4_") + (cis ? "CIS" : "Standard")
                       + "_bgPeers" + std::to_string(numBgPeers);
     std::cout << "RESULT_S4"
               << " label=" << label
-              << " run=" << (biriBiri ? "Biribiri" : "Standard")
+              << " run=" << (cis ? "CIS" : "Standard")
               << " numBgPeers=" << numBgPeers
               << " bitrate_kbps=" << std::fixed << std::setprecision(1) << bitrateKbps
               << " pkts_tx=" << s_ctx->sourceSeq

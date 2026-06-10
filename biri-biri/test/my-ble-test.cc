@@ -414,14 +414,14 @@ class DsrDataHeader : public Header
 };
 
 // ============================================================
-//  CIS path upgrade state  (--biri-biri)
+//  CIS path upgrade state  (--cis)
 // ============================================================
 // When enabled, the discovered AODV/AOMDV routing path is upgraded to use
 // a shorter Connected Isochronous Stream (CIS) ISO interval.  Each hop on
 // the path fires its CE on-demand (triggered forwarding) rather than
 // waiting up to CI/2 for the next scheduled connection event, reducing
 // per-hop latency from ~CI/2 ≈ 15 ms to the CE round-trip ≈ 1 ms.
-static bool   g_biriBiri      = false;   // --biri-biri: enable CIS on route
+static bool   g_cis      = false;   // --cis: enable CIS on route
 static bool   g_superframe    = false;   // --superframe: enable superframe scheduling
 static bool   g_saturate      = false;   // --saturate: credit-based backpressure source
 static uint32_t g_creditLimit = 6;       // --credits: queue credit limit
@@ -1371,7 +1371,7 @@ SendRoutedDataHop(uint32_t fromNode, uint32_t nextHop, Ptr<Packet> pkt)
         SendUnicast(fromNode, nextHop, pkt, /*dropOnFull=*/false, /*bypassHci=*/true);
     else
         BroadcastToPeers(fromNode, UINT32_MAX, pkt);
-    // --biri-biri: the CIG scheduler fires independently every ISO_Interval.
+    // --cis: the CIG scheduler fires independently every ISO_Interval.
     // No per-packet trigger is needed here — the packet is already queued in
     // the LM and the CIG will deliver it at the next sub-event.
 }
@@ -1650,7 +1650,7 @@ HandleAodvRreq(uint32_t nodeId, Ptr<Packet> pkt)
 }
 
 // ============================================================
-//  CIS path upgrade helpers  (--biri-biri)
+//  CIS path upgrade helpers  (--cis)
 // ============================================================
 
 // Follow the per-node routing tables to reconstruct the hop sequence
@@ -1734,7 +1734,7 @@ NearestCoprimePrime(uint32_t start, uint32_t base)
 static void
 UpgradePathToCis(uint32_t src, uint32_t dst)
 {
-    if (!g_biriBiri) return;
+    if (!g_cis) return;
     if (g_routingMode == RoutingMode::FLOOD) return;
 
     std::vector<uint32_t> path = BuildPath(src, dst);
@@ -2091,8 +2091,8 @@ HandleAodvRrep(uint32_t nodeId, Ptr<Packet> pkt)
         }
         if (discoveryCompleted)
         {
-            // --biri-biri: upgrade path links to CIS before flushing pending data.
-            if (g_biriBiri) UpgradePathToCis(nodeId, hdr.GetDst());
+            // --cis: upgrade path links to CIS before flushing pending data.
+            if (g_cis) UpgradePathToCis(nodeId, hdr.GetDst());
 
             // --superframe: activate superframe scheduling on path nodes.
             if (g_superframe)
@@ -3457,23 +3457,23 @@ main(int argc, char* argv[])
                  "Should be > route-discovery time (~1.5 s) to avoid buffering "
                  "data before the route is established.",
                  g_dataStartTime);
-    cmd.AddValue("biri-biri",
+    cmd.AddValue("cis",
                  "Enable CIS (Connected Isochronous Stream) on the discovered "
                  "AODV/AOMDV routing path.  Each hop is re-anchored to fire "
                  "sequentially within the same 30 ms CI (pipeline step = "
                  "txWindowMs + 1.25 ms), reducing per-hop latency from CI/2 "
                  "(~15 ms) to ~4 ms with no change to CI or PDR. "
                  "No effect on FLOOD.",
-                 g_biriBiri);
+                 g_cis);
     cmd.AddValue("superframe",
                  "Enable superframe scheduling on the discovered route path. "
                  "Partitions radio time into a maintenance window (non-path "
                  "links, 1 CE each) then a data window (path links at fast CI "
-                 "with pipeline stagger). Mutually exclusive with --biri-biri.",
+                 "with pipeline stagger). Mutually exclusive with --cis.",
                  g_superframe);
     cmd.AddValue("cis-bg-mult",
                  "CI multiplier for background GATT links of nodes on the CIS "
-                 "path (requires --biri-biri=true).  E.g. 2 doubles those "
+                 "path (requires --cis=true).  E.g. 2 doubles those "
                  "links' interval from 30 ms to 60 ms, halving their radio-time "
                  "share and reducing contention for the CIS data path. "
                  "Set to 1 to disable background slowdown.",
@@ -3741,7 +3741,7 @@ main(int argc, char* argv[])
             acfg.maxTtl            = g_ttl;
             acfg.clmMax            = g_clmMax;
             acfg.postRouteCiUnits  = g_postRouteCiUnits;
-            acfg.biriBiri          = g_biriBiri;
+            acfg.cis          = g_cis;
             acfg.superframe        = g_superframe;
             acfg.debugVerbose      = g_debugVerbose;
             acfg.mode              = g_routingMode;
@@ -3803,7 +3803,7 @@ main(int argc, char* argv[])
         g_engines[i]->onRouteFound =
             [i](uint32_t dst, const std::vector<uint32_t>& path) {
                 if (g_onRouteFound) g_onRouteFound(i, dst, path);
-                if (g_biriBiri) UpgradePathToCis(i, dst);
+                if (g_cis) UpgradePathToCis(i, dst);
             };
         // RoutingEngine::onCiReduce signature is (prevHop, newCiUnits) —
         // selfNodeId is implicit. Legacy g_onCiReduce takes (nodeId,
@@ -4130,7 +4130,7 @@ main(int argc, char* argv[])
         std::cout << "  BLE txDrop    : " << totalDrop << std::endl;
         std::cout << "  BLE rxErr     : " << totalRxErr << std::endl;
         std::cout << "  App relay-drops: " << totalRelayDrop << std::endl;
-        if (g_biriBiri) {
+        if (g_cis) {
             uint32_t cigActive    = 0;
             uint32_t cigBusyMiss  = 0;
             for (auto& kv : g_cisPath) {

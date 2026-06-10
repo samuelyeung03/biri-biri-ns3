@@ -113,7 +113,7 @@ int main(int argc, char* argv[])
     s_ble.noLoss            = true;
     s_ble.txWindowMs        = 2.5;
     s_ble.maxConn           = 4;
-    s_ble.biriBiri          = (clmMaxArg > 0);
+    s_ble.cis          = (clmMaxArg > 0);
     s_ble.bgCiMult          = 0.0;
     s_ble.clmMax            = clmMaxArg;
 
@@ -187,7 +187,7 @@ int main(int argc, char* argv[])
                       dataStartTime + flow2StartDelay);
 
     std::cout << "[suite3] clmMax=" << clmMaxArg
-              << "  biriBiri=" << s_ble.biriBiri
+              << "  cis=" << s_ble.cis
               << "  CI=" << (ci * 1.25) << "ms\n";
     std::cout << "[suite3] Flow2 starts at t=" << (dataStartTime + flow2StartDelay) << "s\n";
 

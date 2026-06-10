@@ -42,7 +42,7 @@ struct BleConfig
     // ── Superframe scheduling ──────────────────────────────────────────
     // Time-partitions the radio into a maintenance window (non-path links)
     // followed by a data window (path links at fast CI). Mutually exclusive
-    // with pipeline scheduling (--biri-biri).
+    // with pipeline scheduling (--cis).
     bool     superframeEnabled     = false;
     uint32_t superframePeriodUnits = 160;   // 200ms
     uint32_t maintWindowUnits      = 16;    // 20ms (0 = auto-compute from peer count)
@@ -53,8 +53,8 @@ struct BleConfig
     // 0 = disabled (fixed-interval). 1 = strict 1-pkt-per-CE.
     uint32_t backpressureLimit     = 0;
 
-    // ── Pipeline scheduling (--biri-biri) ───────────────────────────────
-    bool     biriBiri              = false;
+    // ── Pipeline scheduling (--cis) ────────────────────────────────────
+    bool     cis                   = false;
     double   bgCiMult              = 2.0;
 
     // ── Capacity Load Metric (CLM) ──────────────────────────────────────

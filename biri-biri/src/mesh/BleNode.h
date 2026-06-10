@@ -359,7 +359,7 @@ public:
             AodvNodeEngine::Config cfg;
             cfg.connIntervalUnits = m_ble.connIntervalUnits;
             cfg.maxTtl            = m_sim.ttl;
-            cfg.biriBiri          = m_ble.biriBiri;
+            cfg.cis          = m_ble.cis;
             cfg.clmMax            = m_ble.clmMax;
             cfg.mode              = static_cast<RoutingMode>(m_sim.routingMode);
             m_routingEngine = std::make_unique<AodvNodeEngine>(cfg);
@@ -375,7 +375,7 @@ public:
             AodvNodeEngine::Config acfg;
             acfg.connIntervalUnits = m_ble.connIntervalUnits;
             acfg.maxTtl            = m_sim.ttl;
-            acfg.biriBiri          = m_ble.biriBiri;
+            acfg.cis          = m_ble.cis;
             acfg.clmMax            = m_ble.clmMax;
             // Cluster's data substrate runs in AOMDV mode (matches the
             // legacy ClusterEngine.Send → s_engine.SendData wiring where

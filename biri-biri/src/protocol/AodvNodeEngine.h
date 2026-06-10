@@ -24,7 +24,7 @@ public:
         uint32_t maxTtl            = 10;
         uint32_t clmMax            = 0;
         uint32_t postRouteCiUnits  = 0;
-        bool     biriBiri          = false;
+        bool     cis               = false;
         bool     superframe        = false;
         bool     debugVerbose      = false;
         RoutingMode mode           = RoutingMode::AODV;

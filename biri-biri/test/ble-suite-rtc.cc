@@ -86,7 +86,7 @@ static uint32_t g_tcNum      = 1;
 static uint32_t g_phyMode    = 2;
 static uint32_t g_tcCi       = 6;
 static bool     g_tcNoise    = true;
-static bool     g_tcBiribiri = false;
+static bool     g_tcCis = false;
 static uint32_t g_tcClm      = 0;
 static std::string g_tcRun   = "A";
 static double   g_tcDistance = 10.0;
@@ -246,7 +246,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ble.noLoss            = !g_tcNoise;
     s_ble.txWindowMs        = (g_phyMode == 2) ? 3.6 : 4.5;
     s_ble.maxConn           = 4;
-    s_ble.biriBiri          = g_tcBiribiri;
+    s_ble.cis          = g_tcCis;
     s_ble.bgCiMult          = 0.0;
 
     s_sim.nNodes        = nNodes;
@@ -339,7 +339,7 @@ static void PrintRtcResults(const std::string& label)
 
     std::cout << "\n=== RTC RESULTS: " << label << " ===\n";
     std::cout << "  PHY=" << phyName << "  CI=" << (g_tcCi * 1.25) << "ms"
-              << "  noise=" << g_tcNoise << "  biribiri=" << g_tcBiribiri
+              << "  noise=" << g_tcNoise << "  cis=" << g_tcCis
               << "  clm=" << g_tcClm << "\n";
 
     if (g_enableVideo || g_enableIdr) {
@@ -460,7 +460,7 @@ static void SetupTC10() { CommonSetup(3, 30); g_enableVideo = true;
     uint32_t ci = (g_tcRun == "B") ? 40u : 6u; g_tcCi = ci; s_ble.connIntervalUnits = ci;
     SetupLinearChain(3, g_tcDistance, ci, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC11() { CommonSetup(4, 30); g_enableVideo = g_enableAudio = true;
-    g_tcBiribiri = true; s_ble.biriBiri = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
+    g_tcCis = true; s_ble.cis = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
     SetupLinearChain(4, g_tcDistance, 6, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC12() { CommonSetup(3, 30); g_enableIdr = true; g_enableVideo = false;
     g_tcCi = 6; s_ble.connIntervalUnits = 6;
@@ -507,7 +507,7 @@ static void SetupTC15() { CommonSetup(9, 30);
 }
 static void SetupTC16() { CommonSetup(4, 30);
     g_enableVideo = g_enableAudio = g_enablePing = true;
-    g_tcBiribiri = true; s_ble.biriBiri = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
+    g_tcCis = true; s_ble.cis = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
     SetupLinearChain(4, g_tcDistance, 6, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic();
 }
 
@@ -563,7 +563,7 @@ static void SetupTC23() { CommonSetup(3, 30); g_enableAudio = true;
 
 // ── GROUP H: Scalability ─────────────────────────────────────────────────
 static void SetupTC24() { CommonSetup(6, 30); g_enableVideo = true;
-    g_tcBiribiri = true; s_ble.biriBiri = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
+    g_tcCis = true; s_ble.cis = true; g_tcCi = 6; s_ble.connIntervalUnits = 6;
     SetupLinearChain(6, g_tcDistance, 6, 2); ScheduleRouteDiscovery(); ScheduleRtcTraffic(); }
 static void SetupTC25() {
     uint32_t nNodes = 20; CommonSetup(nNodes, 60);
@@ -602,7 +602,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("phy",      "PHY mode (1/2/8)",          g_phyMode);
     cmd.AddValue("ci",       "CI in 1.25ms units",        g_tcCi);
     cmd.AddValue("noise",    "Enable PHY noise",          g_tcNoise);
-    cmd.AddValue("biribiri", "Enable pipeline path upgrade", g_tcBiribiri);
+    cmd.AddValue("cis", "Enable CIS pipeline path upgrade", g_tcCis);
     cmd.AddValue("clm",      "CLM max flows",             g_tcClm);
     cmd.AddValue("run",      "Run variant A or B",        g_tcRun);
     cmd.AddValue("distance", "Node spacing (m)",          g_tcDistance);
