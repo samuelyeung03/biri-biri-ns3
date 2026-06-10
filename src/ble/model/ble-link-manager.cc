@@ -20,6 +20,7 @@
 
 
 #include "ble-link-manager.h"
+#include "ble-tx-class-tag.h"
 #include "ns3/log.h"
 #include <algorithm>
 #include <ns3/ble-bb-manager.h>
@@ -109,12 +110,24 @@ namespace ns3 {
     Ptr<DropTailQueue<QueueItem>> buffer = CreateObject<DropTailQueue<QueueItem>> ();
     buffer->SetMaxSize ( QueueSize(QUEUE_SIZE_PACKETS));
     this->m_queue = buffer;
+
+    // RACAD-AUDIO: allocate class queues when mechanism is enabled.
+    m_racadEnabled = s_racadAudioEnabled;
+    if (m_racadEnabled)
+    {
+      m_audioQueue = CreateObject<DropTailQueue<QueueItem>>();
+      m_audioQueue->SetMaxSize(QueueSize(QUEUE_SIZE_PACKETS));
+      m_videoQueue = CreateObject<DropTailQueue<QueueItem>>();
+      m_videoQueue->SetMaxSize(QueueSize(QUEUE_SIZE_PACKETS));
+    }
   }
 
   void
     BleLinkManager::DoDispose () {
       NS_LOG_FUNCTION (this);
       m_queue = nullptr;
+      m_audioQueue = nullptr;
+      m_videoQueue = nullptr;
     }
 
   BleLinkManager::~BleLinkManager ()
@@ -642,7 +655,73 @@ namespace ns3 {
   bool
     BleLinkManager::HasPendingData () const
     {
-      return (m_queue && !m_queue->IsEmpty()) || (m_currentPacket != nullptr);
+      return AnyQueueNonEmpty() || (m_currentPacket != nullptr);
+    }
+
+  // ── RACAD-AUDIO helper trio ─────────────────────────────────────────────
+
+  void
+    BleLinkManager::EnqueueClassed (Ptr<QueueItem> item)
+    {
+      if (!m_racadEnabled)
+      {
+        // Default-off: route everything to legacy single FIFO.
+        bool ok = m_queue->Enqueue(item);
+        if (!ok) { m_queue->Dequeue(); m_queue->Enqueue(item); }
+        return;
+      }
+      // Read class tag from the packet.
+      BleTxClassTag tag;
+      Ptr<Packet> pkt = item->GetPacket();
+      Ptr<DropTailQueue<QueueItem>>* target = &m_queue; // BULK default
+      if (pkt->PeekPacketTag(tag))
+      {
+        if (tag.GetTxClass() == BleTxClassTag::PRIORITY)
+          target = &m_audioQueue;
+        else if (tag.GetTxClass() == BleTxClassTag::VIDEO)
+          target = &m_videoQueue;
+      }
+      bool ok = (*target)->Enqueue(item);
+      if (!ok) { (*target)->Dequeue(); (*target)->Enqueue(item); }
+    }
+
+  Ptr<QueueItem>
+    BleLinkManager::DequeueNextForTx ()
+    {
+      if (!m_racadEnabled)
+      {
+        // Default-off: straight legacy dequeue.
+        if (m_queue->IsEmpty()) return nullptr;
+        return m_queue->Dequeue();
+      }
+      // Audio drains first, then video, then bulk.
+      if (m_audioQueue && !m_audioQueue->IsEmpty())
+      {
+        Ptr<QueueItem> item = m_audioQueue->Dequeue();
+        if (item) { ++s_racadAudioDrains; }
+        return item;
+      }
+      if (m_videoQueue && !m_videoQueue->IsEmpty())
+      {
+        return m_videoQueue->Dequeue();
+      }
+      if (!m_queue->IsEmpty())
+      {
+        return m_queue->Dequeue();
+      }
+      return nullptr;
+    }
+
+  bool
+    BleLinkManager::AnyQueueNonEmpty () const
+    {
+      if (m_queue && !m_queue->IsEmpty()) return true;
+      if (m_racadEnabled)
+      {
+        if (m_audioQueue && !m_audioQueue->IsEmpty()) return true;
+        if (m_videoQueue && !m_videoQueue->IsEmpty()) return true;
+      }
+      return false;
     }
 
   Ptr<BleBBManager>
@@ -978,10 +1057,10 @@ namespace ns3 {
              if (readyForNewData)
                this->SetCurrentPacket(nullptr);
              NS_ASSERT(m_queue != nullptr);
-             if (! (m_queue->IsEmpty()))
+             if (AnyQueueNonEmpty())
              {
                BleMacHeader bmh1;
-               Ptr<QueueItem> item = m_queue->Dequeue ();
+               Ptr<QueueItem> item = DequeueNextForTx ();
                NS_ASSERT (item);
                NS_LOG_DEBUG ("New packet set as current packet. "
                    "This new packet is not a dummy / Keep Alive Packet. "
@@ -1001,8 +1080,8 @@ namespace ns3 {
                bmh1.SetNESN(m_nextExpectedSequenceNumber);
                bmh1.SetSN(m_sequenceNumber);
                // More data to send
-               bmh1.SetMD(! m_queue->IsEmpty ());
-               this->SetMyLastMD(! m_queue->IsEmpty ());
+               bmh1.SetMD(AnyQueueNonEmpty());
+               this->SetMyLastMD(AnyQueueNonEmpty());
                //bmh1.SetLength(item->GetPacket ()->GetSize());
                bmh1.SetLength(1);
                packet->AddHeader(bmh1);
@@ -1044,7 +1123,7 @@ namespace ns3 {
                  bmh2.SetLength(0);
                  bmh2.SetLLID(0b01);
                  bmh2.SetMD(0);
-                 this->SetMyLastMD(! m_queue->IsEmpty ());
+                 this->SetMyLastMD(AnyQueueNonEmpty());
                  bmh2.SetNESN(m_nextExpectedSequenceNumber);
                  bmh2.SetSN(m_sequenceNumber);
                  bmh2.SetSrcAddr(
@@ -1286,7 +1365,7 @@ namespace ns3 {
            
            if (this->GetState () == SCANNER)
            {
-             if ((! m_queue->IsEmpty()) && ((m_advSleepCounter == 0) 
+             if (AnyQueueNonEmpty() && ((m_advSleepCounter == 0)
                    || (m_broadcastCollisionAvoidance == false)))
              {
                // Data in Queue to advertise 

@@ -77,6 +77,13 @@ namespace ns3 {
 
       static TypeId GetTypeId (void);
       static void PrintCeDiag();
+      // ── RACAD-AUDIO (round 12): class-aware drain-first ─────────────
+      // Static enable: set before any LM is constructed so constructors latch it.
+      static void SetRacadAudioEnabled(bool v) { s_racadAudioEnabled = v; }
+      static bool GetRacadAudioEnabled()       { return s_racadAudioEnabled; }
+      // Counts the number of audio-class dequeues that jumped ahead of
+      // video/bulk inside DequeueNextForTx.
+      inline static uint64_t s_racadAudioDrains = 0;
       void RecordCeEnd(); // Round-18 CE telemetry: finalize CE stats
 
       // Strict CE window termination: when true, terminate the CE if the
@@ -240,6 +247,17 @@ namespace ns3 {
       // Returns true if the LM queue has pending data to send.
       bool HasPendingData () const;
 
+      // ── RACAD-AUDIO (round 12): class-aware enqueue/dequeue ─────────
+      // EnqueueClassed: routes a QueueItem to m_audioQueue, m_videoQueue, or
+      // the legacy m_queue based on BleTxClassTag. Falls back to legacy
+      // m_queue when RACAD-AUDIO is off or tag is missing (BULK).
+      void EnqueueClassed (Ptr<QueueItem> item);
+      // DequeueNextForTx: drains audio first, then video, then bulk.
+      // Falls back to m_queue->Dequeue when RACAD-AUDIO is off.
+      Ptr<QueueItem> DequeueNextForTx ();
+      // AnyQueueNonEmpty: MD-bit OR semantics over all class queues.
+      bool AnyQueueNonEmpty () const;
+
       void SetCurrentPacket (Ptr<Packet> packet);
       Ptr<Packet> GetCurrentPacket (void);
 
@@ -391,6 +409,14 @@ namespace ns3 {
       uint32_t m_cePduCount = 0;
       bool m_linkDropDone = false;          // guard against double DropLink execution
       Callback<void, Ptr<BleLinkManager>> m_linkDropCallback;
+
+      // ── RACAD-AUDIO (round 12) ─────────────────────────────────────────
+      inline static bool s_racadAudioEnabled = false;
+      // Per-LM flag (latched from s_racadAudioEnabled at construction).
+      bool m_racadEnabled = false;
+      // Class queues (allocated only when m_racadEnabled = true).
+      Ptr<DropTailQueue<QueueItem>> m_audioQueue;
+      Ptr<DropTailQueue<QueueItem>> m_videoQueue;
   };
 }
 #endif /* BLE_LINK_MANAGER_H */

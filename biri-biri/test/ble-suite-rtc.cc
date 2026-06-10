@@ -11,6 +11,7 @@
 #include "ns3/ble-net-device.h"
 #include "ns3/ble-bb-manager.h"
 #include "ns3/ble-link-manager.h"
+#include "ns3/ble-tx-class-tag.h"
 #include "ns3/ble-phy.h"
 
 #include "../src/protocol/AodvRouting.h"
@@ -152,6 +153,11 @@ static uint32_t g_videoKbps = 0;
 static uint32_t g_audioKbps = 0;
 static uint32_t g_maxPeers  = 0;
 
+// RACAD-AUDIO (round 12): per-LM audio drain-first.
+//   off  — legacy single-FIFO (byte-identical).
+//   on   — per-LM TX FIFO split; audio drains first uncapped.
+static std::string g_racadAudio = "off";
+
 // FRAME-ALIGN (H-2026-06-09): align video emit interval to path-CE period
 // so each CE carries exactly 1 video PDU (no burst accumulation).
 //   off  — legacy behavior (VIDEO_INTERVAL / VIDEO_PKT_SZ from --videoKbps).
@@ -244,6 +250,8 @@ static void ResetRtcCounters()
     BleLinkManager::s_ceBgPduSum = 0;
     BleLinkManager::s_ceCigPreemptCount = 0;
     BleLinkManager::s_ceCigSkipCount = 0;
+    // RACAD-AUDIO counter reset.
+    BleLinkManager::s_racadAudioDrains = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -312,6 +320,12 @@ static void VideoTick()
     uint32_t numPdus = (g_frameAlign == "on") ? g_frameAlignPdusPerCe : 1u;
     for (uint32_t i = 0; i < numPdus; i++) {
         Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
+        // RACAD-AUDIO: tag video PDUs so relay-side EnqueueClassed can route
+        // them to m_videoQueue. Only when flag is on (no tag at default-off).
+        if (g_racadAudio == "on") {
+            BleTxClassTag tag(BleTxClassTag::VIDEO);
+            pkt->AddPacketTag(tag);
+        }
         uint32_t seq = VIDEO_SEQ_BASE + g_videoSeq++;
         // PKT_TRACE: log video PDU emission
         if (g_pktTrace == "on") {
@@ -393,6 +407,12 @@ static void AudioTick()
     if (g_audioNextNominal == Time(0)) g_audioNextNominal = Simulator::Now();
 
     Ptr<Packet> pkt = Create<Packet>(AUDIO_PKT_SZ + s_sim.gattOverhead);
+    // RACAD-AUDIO: tag audio PDUs as PRIORITY so relay-side EnqueueClassed
+    // routes them to m_audioQueue for drain-first. Only when flag is on.
+    if (g_racadAudio == "on") {
+        BleTxClassTag tag(BleTxClassTag::PRIORITY);
+        pkt->AddPacketTag(tag);
+    }
     uint32_t nowUs = static_cast<uint32_t>(Simulator::Now().GetMicroSeconds());
     SendSdu(s_sim.srcNode, s_sim.dstNode, AUDIO_SEQ_BASE + g_audioSeq++, pkt, nowUs);
 
@@ -750,6 +770,8 @@ static void PrintRtcResults(const std::string& label)
               << " ping_rtt_ms=" << (g_pingRx > 0 ? 2.0*g_pingOwdSumUs/g_pingRx/1000.0 : 0.0)
               << " idr_pdr=" << (g_idrSent > 0 ? 100.0*g_idrRx/g_idrSent : 0.0)
               << " videoAlign=" << g_videoAlign
+              << " racadAudio=" << g_racadAudio
+              << " racad_audio_drains=" << BleLinkManager::s_racadAudioDrains
               << " rerr_emit=" << AodvNodeEngine::s_rerrEmittedTotal
               << " rerr_recv=" << AodvNodeEngine::s_rerrReceivedTotal;
     // Round-15 radio airtime utilization probe: append aggregate TX/RX ns
@@ -1278,6 +1300,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("zephyrCe","ZEPHYR-CE-TERM: off | on. When on, CIG-managed CEs run until MD=0 or CIG ticker preempt (no hard time cap).", g_zephyrCe);
     cmd.AddValue("pktTrace","PKT-TRACE: off | on. When on, emit per-PDU trace lines for pipeline timing analysis.", g_pktTrace);
     cmd.AddValue("bgCoalesce","BG-COALESCE: 0=off; N>0 → every N-th CIG fire is a bg-maintenance window (CIS-WIDE enabled). Typical: 20.", g_bgCoalesceM);
+    cmd.AddValue("racadAudio","RACAD-AUDIO: per-LM audio drain-first: off | on", g_racadAudio);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1385,6 +1408,17 @@ int main(int argc, char* argv[])
                   << "' (valid: off | firstHop)\n";
         return 1;
     }
+    if (g_racadAudio != "off" && g_racadAudio != "on") {
+        std::cerr << "Invalid --racadAudio='" << g_racadAudio
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    // RACAD-AUDIO: propagate to BleConfig + BleLinkManager static BEFORE
+    // InstallBleNodes so each LM constructor can latch the flag.
+    if (g_racadAudio == "on") {
+        s_ble.racadAudio = true;
+        BleLinkManager::SetRacadAudioEnabled(true);
+    }
     if (g_frameAlign != "off" && g_frameAlign != "on") {
         std::cerr << "Invalid --frameAlign='" << g_frameAlign
                   << "' (valid: off | on)\n";
@@ -1424,6 +1458,7 @@ int main(int argc, char* argv[])
               << " ci=" << (g_tcCi * 1.25) << "ms noise=" << g_tcNoise
               << " run=" << g_tcRun << " routing=" << routingArg
               << " videoAlign=" << g_videoAlign
+              << " racadAudio=" << g_racadAudio
               << " frameAlign=" << g_frameAlign
               << " strictCeWindow=" << g_strictCeWindow
               << " zephyrCe=" << g_zephyrCe

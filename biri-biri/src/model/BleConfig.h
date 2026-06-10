@@ -75,4 +75,7 @@ struct BleConfig
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.
     uint32_t clmMax                = 0;
+
+    // RACAD-AUDIO (round 12): per-LM audio drain-first
+    bool     racadAudio            = false;
 };
