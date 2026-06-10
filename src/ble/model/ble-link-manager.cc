@@ -1009,6 +1009,17 @@ namespace ns3 {
                this->SetCurrentPacket (packet);
                m_onePacketSend =true;
                m_cePduCount++; // Round-18: count data PDUs sent in this CE
+               // PKT_TRACE: log each data PDU sent on air
+               if (s_pktTrace && m_cigManaged) {
+                 uint32_t nodeId = this->GetBBManager()->GetNetDevice()->GetNode()->GetId();
+                 std::cout << "[PDU_TX] t=" << Simulator::Now().GetMicroSeconds()
+                           << " node=" << nodeId
+                           << " pdu#=" << m_cePduCount
+                           << " role=" << (expectedRole == MASTER_ROLE ? "M" : "S")
+                           << " q_remain=" << m_queue->GetNPackets()
+                           << " pkt_sz=" << packet->GetSize()
+                           << "\n";
+               }
                if (!m_txCompleteCb.IsNull ())
                  m_txCompleteCb (Ptr<BleLinkManager>(this));
              }

@@ -581,6 +581,15 @@ void AodvNodeEngine::HandleData(Ptr<Packet> pkt)
         return;
     }
 
+    // PKT_TRACE: relay arrival
+    if (s_pktTrace) {
+        std::cout << "[RELAY_ARRIVE] t=" << Simulator::Now().GetMicroSeconds()
+                  << " relay=" << m_tx.selfNodeId
+                  << " src=" << hdr.GetSrc() << " dst=" << hdr.GetDst()
+                  << " seq=" << hdr.GetSeq() << " hops=" << (int)hdr.GetHops()
+                  << "\n";
+    }
+
     auto it = m_aodvTable.find(hdr.GetDst());
     uint32_t nextHop = UINT32_MAX;
     bool haveRoute = false;
@@ -636,6 +645,14 @@ void AodvNodeEngine::HandleData(Ptr<Packet> pkt)
     hdr.SetLastTxUs(static_cast<uint32_t>(Simulator::Now().GetMicroSeconds()));
     pkt->AddHeader(hdr);
     if (softExp) SendRreq(hdr.GetDst());
+    // PKT_TRACE: relay forward
+    if (s_pktTrace) {
+        std::cout << "[RELAY_FWD] t=" << Simulator::Now().GetMicroSeconds()
+                  << " relay=" << m_tx.selfNodeId
+                  << " nextHop=" << nextHop
+                  << " seq=" << hdr.GetSeq() << " hops=" << (int)hdr.GetHops()
+                  << "\n";
+    }
     m_tx.sendUnicast(nextHop, pkt);
 }
 

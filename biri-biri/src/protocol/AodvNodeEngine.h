@@ -69,6 +69,8 @@ public:
     // telemetry is the load-bearing diagnostic for that gate.
     inline static uint64_t s_rerrEmittedTotal  = 0;
     inline static uint64_t s_rerrReceivedTotal = 0;
+    // PKT_TRACE: when true, log relay-forward events in HandleData.
+    inline static bool s_pktTrace = false;
 
 private:
     // Header dispatch.

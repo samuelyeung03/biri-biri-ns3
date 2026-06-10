@@ -88,6 +88,9 @@ namespace ns3 {
       // and run until MD=0 or CIG ticker preemption. Default false preserves
       // legacy adaptive-window termination.
       inline static bool s_zephyrCeTerm = false;
+      // PKT_TRACE: when true, emit per-PDU trace lines showing packet journey
+      // through the CIG pipeline. Default false preserves byte-identical output.
+      inline static bool s_pktTrace = false;
 
       // ── Round-18 CE duration telemetry (pure instrumentation) ─────────
       // Aggregates across all LMs. Reset externally via ResetRtcCounters.

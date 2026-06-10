@@ -166,6 +166,10 @@ static std::string g_strictCeWindow = "off";
 // ZEPHYR-CE-TERM: when "on", CIG-managed CEs skip time-based termination
 // and run until MD=0 or CIG ticker preemption. Default "off" preserves legacy.
 static std::string g_zephyrCe = "off";
+// PKT_TRACE: when "on", emit per-PDU trace lines to stdout showing the
+// full journey of each video/audio PDU through the CIG pipeline.
+// Default "off" preserves byte-identical output (no trace lines).
+static std::string g_pktTrace = "off";
 // FRAME-ALIGN multi-PDU: how many PDUs to emit per VideoTick. Computed at
 // setup based on CE window size, payload, and strictCeWindow setting.
 static uint32_t g_frameAlignPdusPerCe = 1;
@@ -245,6 +249,14 @@ static void ResetRtcCounters()
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
                             uint8_t /*hops*/)
 {
+    // PKT_TRACE: log delivery at sink
+    if (g_pktTrace == "on" && (pktSize == VIDEO_STRIPPED || pktSize == AUDIO_STRIPPED)) {
+        std::cout << "[DELIVER] t=" << Simulator::Now().GetMicroSeconds()
+                  << " node=" << nodeId
+                  << " type=" << (pktSize == VIDEO_STRIPPED ? "V" : "A")
+                  << " owd_us=" << owdUs
+                  << "\n";
+    }
     if (pktSize == VIDEO_STRIPPED) {
         g_videoRx++; g_videoOwdSumUs += owdUs;
         g_videoOwdSamples.push_back(owdUs);
@@ -300,7 +312,15 @@ static void VideoTick()
     uint32_t numPdus = (g_frameAlign == "on") ? g_frameAlignPdusPerCe : 1u;
     for (uint32_t i = 0; i < numPdus; i++) {
         Ptr<Packet> pkt = Create<Packet>(VIDEO_PKT_SZ + s_sim.gattOverhead);
-        SendSdu(s_sim.srcNode, s_sim.dstNode, VIDEO_SEQ_BASE + g_videoSeq++, pkt, nowUs);
+        uint32_t seq = VIDEO_SEQ_BASE + g_videoSeq++;
+        // PKT_TRACE: log video PDU emission
+        if (g_pktTrace == "on") {
+            std::cout << "[EMIT_VIDEO] t=" << nowUs
+                      << " seq=" << seq << " pdu_i=" << i
+                      << " sz=" << VIDEO_PKT_SZ
+                      << "\n";
+        }
+        SendSdu(s_sim.srcNode, s_sim.dstNode, seq, pkt, nowUs);
     }
     if (g_frameAlign == "on") g_frameAlignEmitCount += numPdus;
 
@@ -1256,6 +1276,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("frameAlignPdus","FRAME-ALIGN PDU override: 0=auto-compute from videoKbps; N>0=force N PDUs per emit.", g_frameAlignPdusOverride);
     cmd.AddValue("strictCeWindow","Strict CE window: off | on. When on, terminate CE if <1392us remains (max PDU RT at DLE 251B 2M PHY).", g_strictCeWindow);
     cmd.AddValue("zephyrCe","ZEPHYR-CE-TERM: off | on. When on, CIG-managed CEs run until MD=0 or CIG ticker preempt (no hard time cap).", g_zephyrCe);
+    cmd.AddValue("pktTrace","PKT-TRACE: off | on. When on, emit per-PDU trace lines for pipeline timing analysis.", g_pktTrace);
     cmd.AddValue("bgCoalesce","BG-COALESCE: 0=off; N>0 → every N-th CIG fire is a bg-maintenance window (CIS-WIDE enabled). Typical: 20.", g_bgCoalesceM);
     cmd.Parse(argc, argv);
 
@@ -1383,6 +1404,14 @@ int main(int argc, char* argv[])
     }
     // Wire zephyrCe flag to the BLE link-layer static.
     BleLinkManager::s_zephyrCeTerm = (g_zephyrCe == "on");
+    // Wire pktTrace flag to both BLE and AODV statics.
+    if (g_pktTrace != "off" && g_pktTrace != "on") {
+        std::cerr << "Invalid --pktTrace='" << g_pktTrace
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    BleLinkManager::s_pktTrace = (g_pktTrace == "on");
+    AodvNodeEngine::s_pktTrace = (g_pktTrace == "on");
 
     switch (routingArg) {
         case 0: s_sim.routingMode = static_cast<uint32_t>(RoutingMode::FLOOD); break;

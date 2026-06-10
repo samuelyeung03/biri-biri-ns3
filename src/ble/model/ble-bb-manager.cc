@@ -768,6 +768,22 @@ BleDiagEnabled ()
       if (e.slaveLm)
         e.slaveLm->GetBBManager()->HandlePacket();
 
+      // PKT_TRACE: log queue depth at CIG fire (after flush)
+      if (BleLinkManager::s_pktTrace) {
+        uint32_t masterNode = this->GetNetDevice()->GetNode()->GetId();
+        uint32_t masterQ = e.masterLm->GetQueue()->GetNPackets();
+        uint32_t slaveQ  = e.slaveLm->GetQueue()->GetNPackets();
+        uint32_t devQ    = this->GetNetDevice()->GetQueue()->GetNPackets();
+        uint32_t slaveDevQ = e.slaveLm->GetBBManager()->GetNetDevice()->GetQueue()->GetNPackets();
+        std::cout << "[CIG_FIRE] t=" << Simulator::Now().GetMicroSeconds()
+                  << " node=" << masterNode
+                  << " master_lm_q=" << masterQ
+                  << " slave_lm_q=" << slaveQ
+                  << " dev_q=" << devQ
+                  << " slave_dev_q=" << slaveDevQ
+                  << "\n";
+      }
+
       // Preempt any active CE on master side so this CIG fire can proceed.
       Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
       if (masterActive != nullptr) {
@@ -783,10 +799,21 @@ BleDiagEnabled ()
       bool slaveBusy  = (e.slaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
 
       if (!masterBusy && !slaveBusy) {
+        if (BleLinkManager::s_pktTrace) {
+          std::cout << "[CIG_STW] t=" << Simulator::Now().GetMicroSeconds()
+                    << " node=" << this->GetNetDevice()->GetNode()->GetId()
+                    << " OK\n";
+        }
         e.slaveLm->StartTransmitWindow ();
         e.masterLm->StartTransmitWindow ();
       } else {
         m_cigBusyMissCount++;
+        if (BleLinkManager::s_pktTrace) {
+          std::cout << "[CIG_MISS] t=" << Simulator::Now().GetMicroSeconds()
+                    << " node=" << this->GetNetDevice()->GetNode()->GetId()
+                    << " masterBusy=" << masterBusy << " slaveBusy=" << slaveBusy
+                    << "\n";
+        }
         e.retry.Cancel ();
         e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::CigRetryEntry, this, idx);
       }
@@ -813,9 +840,20 @@ BleDiagEnabled ()
       bool slaveBusy  = (e.slaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
 
       if (!masterBusy && !slaveBusy) {
+        if (BleLinkManager::s_pktTrace) {
+          std::cout << "[CIG_RETRY_OK] t=" << Simulator::Now().GetMicroSeconds()
+                    << " node=" << this->GetNetDevice()->GetNode()->GetId()
+                    << "\n";
+        }
         e.slaveLm->StartTransmitWindow ();
         e.masterLm->StartTransmitWindow ();
       } else {
+        if (BleLinkManager::s_pktTrace) {
+          std::cout << "[CIG_RETRY_MISS] t=" << Simulator::Now().GetMicroSeconds()
+                    << " node=" << this->GetNetDevice()->GetNode()->GetId()
+                    << " masterBusy=" << masterBusy << " slaveBusy=" << slaveBusy
+                    << "\n";
+        }
         e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::CigRetryEntry, this, idx);
       }
     }
