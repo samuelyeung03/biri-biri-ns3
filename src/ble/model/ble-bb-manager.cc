@@ -784,16 +784,14 @@ BleDiagEnabled ()
                   << "\n";
       }
 
-      // Preempt any active CE on master side — but NOT other CIG-managed LMs.
-      // CIG-managed LMs must finish their drain naturally (MD=0 / cisWindow);
-      // the busy-check below will trigger retry if they're still active.
+      // Preempt any active CE on master side so this CIG fire can proceed.
       Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
-      if (masterActive != nullptr && !masterActive->IsCigManaged ()) {
+      if (masterActive != nullptr) {
         masterActive->ForceEndTransmitWindow ();
       }
-      // Preempt any active CE on slave side — same guard.
+      // Preempt any active CE on slave side.
       Ptr<BleLinkManager> slaveActive = e.slaveLm->GetBBManager()->GetActiveLinkManager ();
-      if (slaveActive != nullptr && !slaveActive->IsCigManaged ()) {
+      if (slaveActive != nullptr) {
         slaveActive->ForceEndTransmitWindow ();
       }
 
