@@ -71,6 +71,10 @@ struct BleConfig
     // narrow window is sufficient and avoids airtime waste.
     uint32_t frameAlignPdus        = 1;
 
+    // QUEUE-WIDEN: also widen cisWindow when relay LM queue depth >= 2,
+    // even at single-PDU source rates. Addresses V200 PDR loss on deep paths.
+    bool     queueWiden            = false;
+
     // ── Capacity Load Metric (CLM) ──────────────────────────────────────
     // Max active relay flows per relay node. 0 = disabled (no spatial mux).
     // Read by AodvNodeEngine when m_sim.routingMode is AODV/AOMDV.

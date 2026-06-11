@@ -231,12 +231,14 @@ namespace ns3 {
       // Set by BleNode after UpgradePathToCis. 0 = disabled (legacy).
       void SetBgCoalesceM (uint32_t m) { m_bgCoalesceM = m; }
       void SetFrameAlignPdus (uint32_t p) { m_frameAlignPdus = p; }
+      void SetQueueWiden (bool v) { m_queueWiden = v; }
       uint32_t GetBgMaintCount () const { return m_bgMaintCount; }
 
       // Process-global aggregate counter (survives Simulator::Destroy).
       inline static uint32_t s_bgMaintTotal = 0;
       inline static uint32_t s_cigNarrowTotal = 0;  // adaptive CIG: fires that chose narrow window
       inline static uint32_t s_cigWideTotal   = 0;  // adaptive CIG: fires that chose wide window
+      inline static uint32_t s_queueWidenTotal = 0; // QUEUE-WIDEN: fires that widened due to queue depth
 
     private:
       // CIG state — supports multiple link pairs per BBM (relay nodes)
@@ -254,6 +256,7 @@ namespace ns3 {
       // BG-COALESCE state
       uint32_t m_bgCoalesceM    = 0;   // 0=disabled; M>0 → every M-th fire is maintenance
       uint32_t m_frameAlignPdus = 1;   // PDUs/CE needed by source; widen only when > 1
+      bool     m_queueWiden     = false; // QUEUE-WIDEN: also widen when LM queue depth >= 2
       uint32_t m_cigFireCount   = 0;   // global fire counter across all entries
       uint32_t m_bgMaintCount   = 0;   // telemetry: number of maintenance fires
       void BgMaintenanceFire ();

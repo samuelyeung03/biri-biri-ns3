@@ -112,6 +112,7 @@ static uint32_t g_tcPostRouteCi = 0;  // HWY-MODPORT: per-link post-route CI in
                                        // commit.
 static uint32_t g_tcClm      = 0;
 static uint32_t g_bgCoalesceM = 0;  // BG-COALESCE: 0=off; N>0 → every N-th CIG fire is bg maintenance
+static std::string g_queueWiden = "off"; // QUEUE-WIDEN: widen cisWindow when relay queue >= 2 PDUs
 static std::string g_tcRun   = "A";
 static double   g_tcDistance = 10.0;
 static bool     g_enableVideo = false;
@@ -239,6 +240,7 @@ static void ResetRtcCounters()
     BleBBManager::s_bgMaintTotal = 0;
     BleBBManager::s_cigNarrowTotal = 0;
     BleBBManager::s_cigWideTotal   = 0;
+    BleBBManager::s_queueWidenTotal = 0;
     // Round-18 CE duration telemetry: zero all counters.
     BleLinkManager::s_ceCigCount = 0;
     BleLinkManager::s_ceBgCount = 0;
@@ -558,6 +560,7 @@ static void CommonSetup(uint32_t nNodes, uint32_t simTimeSec = 30)
     s_ble.noCig             = g_tcNoCig;
     s_ble.postRouteCiUnits  = g_tcPostRouteCi;
     s_ble.bgCoalesceM       = g_bgCoalesceM;
+    s_ble.queueWiden        = (g_queueWiden == "on");
     s_ble.frameAlignPdus    = g_frameAlignPdusPerCe;
     s_ble.bgCiMult          = 0.0;
 
@@ -798,9 +801,11 @@ static void PrintRtcResults(const std::string& label)
     // BG-COALESCE / adaptive CIG telemetry.
     if (g_bgCoalesceM > 0) {
         std::cout << " bgCoalesce=" << g_bgCoalesceM
+                  << " queueWiden=" << g_queueWiden
                   << " bg_maint_fires=" << BleBBManager::s_bgMaintTotal
                   << " cig_narrow=" << BleBBManager::s_cigNarrowTotal
-                  << " cig_wide=" << BleBBManager::s_cigWideTotal;
+                  << " cig_wide=" << BleBBManager::s_cigWideTotal
+                  << " queue_widen_fires=" << BleBBManager::s_queueWidenTotal;
     }
     // Round-18 CE duration telemetry.
     {
@@ -1300,6 +1305,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("zephyrCe","ZEPHYR-CE-TERM: off | on. When on, CIG-managed CEs run until MD=0 or CIG ticker preempt (no hard time cap).", g_zephyrCe);
     cmd.AddValue("pktTrace","PKT-TRACE: off | on. When on, emit per-PDU trace lines for pipeline timing analysis.", g_pktTrace);
     cmd.AddValue("bgCoalesce","BG-COALESCE: 0=off; N>0 → every N-th CIG fire is a bg-maintenance window (CIS-WIDE enabled). Typical: 20.", g_bgCoalesceM);
+    cmd.AddValue("queueWiden","QUEUE-WIDEN: off | on. When on, also widen cisWindow when relay queue depth >= 2.", g_queueWiden);
     cmd.AddValue("racadAudio","RACAD-AUDIO: per-LM audio drain-first: off | on", g_racadAudio);
     cmd.Parse(argc, argv);
 

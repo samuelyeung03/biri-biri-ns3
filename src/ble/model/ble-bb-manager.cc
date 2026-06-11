@@ -749,25 +749,49 @@ BleDiagEnabled ()
       // Narrow (ciUs/2 - 250) leaves room for bg; wide (ciUs - 250) maximizes PDU drain.
       // Only widen when multi-PDU/CE is needed (frameAlignPdus > 1); at single-PDU
       // rates (e.g., V175) narrow is sufficient and avoids wasting airtime.
+      // QUEUE-WIDEN: also widen when relay queue depth >= 2 (post-flush).
       m_cigFireCount++;
-      if (m_bgCoalesceM > 0 && m_frameAlignPdus > 1) {
+      if (m_bgCoalesceM > 0 && (m_frameAlignPdus > 1 || m_queueWiden)) {
         uint64_t ciUs = static_cast<uint64_t>(e.isoInterval.GetMicroSeconds ());
         Time wideWindow  = MicroSeconds (ciUs - 250);
         Time narrowWindow = MicroSeconds (ciUs / 2 - 250);
-        Time nextBg = GetMinTimeUntilNextNonCigCe ();
-        Time cisWindow = (nextBg <= wideWindow) ? narrowWindow : wideWindow;
-        e.masterLm->SetTransmitWindowSize (cisWindow);
-        e.slaveLm->SetTransmitWindowSize (cisWindow);
-        if (nextBg <= wideWindow)
-          s_cigNarrowTotal++;
-        else
-          s_cigWideTotal++;
+        // Default to narrow; will upgrade after flush if queue depth warrants it.
+        e.masterLm->SetTransmitWindowSize (narrowWindow);
+        e.slaveLm->SetTransmitWindowSize (narrowWindow);
+        s_cigNarrowTotal++;
       }
 
       // Flush pending relay packets so they're in LM queues before CE fires
       HandlePacket();
       if (e.slaveLm)
         e.slaveLm->GetBBManager()->HandlePacket();
+
+      // QUEUE-WIDEN + ADAPTIVE-CIG-WINDOW: post-flush window decision.
+      // Upgrade to wide if (a) multi-PDU source OR queue depth >= 2, AND
+      // (b) no background CE is imminent within wide window duration.
+      if (m_bgCoalesceM > 0 && (m_frameAlignPdus > 1 || m_queueWiden)) {
+        uint64_t ciUs = static_cast<uint64_t>(e.isoInterval.GetMicroSeconds ());
+        Time wideWindow  = MicroSeconds (ciUs - 250);
+        Time narrowWindow = MicroSeconds (ciUs / 2 - 250);
+        bool needWide = (m_frameAlignPdus > 1);
+        if (!needWide && m_queueWiden) {
+          uint32_t qDepth = e.masterLm->HasPendingData()
+            ? (e.masterLm->GetQueue()->GetNPackets()
+               + (e.masterLm->AnyQueueNonEmpty() ? 1 : 0))
+            : 0;
+          needWide = (qDepth >= 2);
+        }
+        if (needWide) {
+          Time nextBg = GetMinTimeUntilNextNonCigCe ();
+          if (nextBg > wideWindow) {
+            e.masterLm->SetTransmitWindowSize (wideWindow);
+            e.slaveLm->SetTransmitWindowSize (wideWindow);
+            s_cigNarrowTotal--;
+            s_cigWideTotal++;
+            s_queueWidenTotal++;
+          }
+        }
+      }
 
       // PKT_TRACE: log queue depth at CIG fire (after flush)
       if (BleLinkManager::s_pktTrace) {
