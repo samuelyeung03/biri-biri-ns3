@@ -1460,10 +1460,10 @@ namespace ns3 {
        RecordCeEnd(); // Round-18 telemetry
 
        NS_LOG_INFO (this << " End of a TransmitWindow, my Role = "
-           << expectedRole << " my link = " 
-           << this->GetAssociatedLink() 
+           << expectedRole << " my link = "
+           << this->GetAssociatedLink()
            << " this BBM = " << this->GetBBManager());
-       
+
        NS_LOG_INFO ("End of a TransmitWindow");
        // set phy in standby mode after current TX / RX event is done,
        // deactive activeLinkManager in BBM
@@ -1484,6 +1484,13 @@ namespace ns3 {
          // Force-release (Zephyr CRC timeout / preemption).
          this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
          this->GetBBManager()->SetActiveLinkManager(0);
+       }
+
+       // TRIGGER-FORWARD: notify BBM that a CIG-managed slave CE completed.
+       // Radio is guaranteed free at this point (all branches above release it).
+       if (m_cigManaged && expectedRole == SLAVE_ROLE && m_bbManager)
+       {
+         m_bbManager->NotifyCeComplete(this);
        }
 
      }

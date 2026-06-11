@@ -159,6 +159,12 @@ static uint32_t g_maxPeers  = 0;
 //   on   — per-LM TX FIFO split; audio drains first uncapped.
 static std::string g_racadAudio = "off";
 
+// TRIGGER-FORWARD: event-driven relay forwarding. After inbound CIG-managed
+// slave CE completes on a relay node, immediately trigger outbound CIG entry.
+//   off  — legacy behavior (wait for next fixed CIG tick, byte-identical).
+//   on   — trigger outbound after 200us guard post-inbound CE.
+static std::string g_triggerForward = "off";
+
 // FRAME-ALIGN (H-2026-06-09): align video emit interval to path-CE period
 // so each CE carries exactly 1 video PDU (no burst accumulation).
 //   off  — legacy behavior (VIDEO_INTERVAL / VIDEO_PKT_SZ from --videoKbps).
@@ -254,6 +260,10 @@ static void ResetRtcCounters()
     BleLinkManager::s_ceCigSkipCount = 0;
     // RACAD-AUDIO counter reset.
     BleLinkManager::s_racadAudioDrains = 0;
+    // TRIGGER-FORWARD counter reset.
+    BleBBManager::s_triggerForwardFires = 0;
+    BleBBManager::s_triggerForwardBusy  = 0;
+    BleBBManager::s_triggerForwardEmpty = 0;
 }
 
 static void RtcDeliveryHook(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs,
@@ -828,6 +838,11 @@ static void PrintRtcResults(const std::string& label)
                   << " ce_cig_preempt=" << BleLinkManager::s_ceCigPreemptCount
                   << " ce_bg_skip=" << BleLinkManager::s_ceCigSkipCount;
     }
+    // TRIGGER-FORWARD telemetry.
+    std::cout << " triggerForward=" << g_triggerForward
+              << " trig_fires=" << BleBBManager::s_triggerForwardFires
+              << " trig_busy=" << BleBBManager::s_triggerForwardBusy
+              << " trig_empty=" << BleBBManager::s_triggerForwardEmpty;
     std::cout << "\n";
     std::cout << "===================\n";
 }
@@ -1307,6 +1322,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("bgCoalesce","BG-COALESCE: 0=off; N>0 → every N-th CIG fire is a bg-maintenance window (CIS-WIDE enabled). Typical: 20.", g_bgCoalesceM);
     cmd.AddValue("queueWiden","QUEUE-WIDEN: off | on. When on, also widen cisWindow when relay queue depth >= 2.", g_queueWiden);
     cmd.AddValue("racadAudio","RACAD-AUDIO: per-LM audio drain-first: off | on", g_racadAudio);
+    cmd.AddValue("triggerForward","TRIGGER-FORWARD: event-driven relay forwarding: off | on", g_triggerForward);
     cmd.Parse(argc, argv);
 
     // Round-9 regime-setup (2026-06-07): codec rate overrides. Defaults (=0)
@@ -1425,6 +1441,14 @@ int main(int argc, char* argv[])
         s_ble.racadAudio = true;
         BleLinkManager::SetRacadAudioEnabled(true);
     }
+    if (g_triggerForward != "off" && g_triggerForward != "on") {
+        std::cerr << "Invalid --triggerForward='" << g_triggerForward
+                  << "' (valid: off | on)\n";
+        return 1;
+    }
+    if (g_triggerForward == "on") {
+        s_ble.triggerForward = true;
+    }
     if (g_frameAlign != "off" && g_frameAlign != "on") {
         std::cerr << "Invalid --frameAlign='" << g_frameAlign
                   << "' (valid: off | on)\n";
@@ -1468,7 +1492,8 @@ int main(int argc, char* argv[])
               << " frameAlign=" << g_frameAlign
               << " strictCeWindow=" << g_strictCeWindow
               << " zephyrCe=" << g_zephyrCe
-              << " bgCoalesce=" << g_bgCoalesceM << "\n";
+              << " bgCoalesce=" << g_bgCoalesceM
+              << " triggerForward=" << g_triggerForward << "\n";
 
     switch (g_tcNum) {
         case 1:  SetupTC1();  break;

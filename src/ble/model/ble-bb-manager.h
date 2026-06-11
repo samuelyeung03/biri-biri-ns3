@@ -234,11 +234,25 @@ namespace ns3 {
       void SetQueueWiden (bool v) { m_queueWiden = v; }
       uint32_t GetBgMaintCount () const { return m_bgMaintCount; }
 
+      // ── TRIGGER-FORWARD ────────────────────────────────────────────────
+      // Enable event-driven relay forwarding. When a CIG-managed slave LM
+      // on this BBM finishes its inbound CE, immediately trigger outbound
+      // CIG entries that have pending data.
+      void SetTriggerForward (bool v) { m_triggerForward = v; }
+
+      // Called by BleLinkManager::EndTransmitWindow when a CIG-managed slave
+      // finishes its CE. Flushes device queue and, if triggerForward is enabled,
+      // triggers any outbound CIG entry with pending data.
+      void NotifyCeComplete (Ptr<BleLinkManager> slaveLm);
+
       // Process-global aggregate counter (survives Simulator::Destroy).
       inline static uint32_t s_bgMaintTotal = 0;
       inline static uint32_t s_cigNarrowTotal = 0;  // adaptive CIG: fires that chose narrow window
       inline static uint32_t s_cigWideTotal   = 0;  // adaptive CIG: fires that chose wide window
       inline static uint32_t s_queueWidenTotal = 0; // QUEUE-WIDEN: fires that widened due to queue depth
+      inline static uint32_t s_triggerForwardFires = 0; // TRIGGER-FORWARD: successful triggers
+      inline static uint32_t s_triggerForwardBusy  = 0; // TRIGGER-FORWARD: skipped (radio busy)
+      inline static uint32_t s_triggerForwardEmpty = 0; // TRIGGER-FORWARD: skipped (no pending data)
 
     private:
       // CIG state — supports multiple link pairs per BBM (relay nodes)
@@ -260,6 +274,10 @@ namespace ns3 {
       uint32_t m_cigFireCount   = 0;   // global fire counter across all entries
       uint32_t m_bgMaintCount   = 0;   // telemetry: number of maintenance fires
       void BgMaintenanceFire ();
+
+      // TRIGGER-FORWARD state
+      bool     m_triggerForward = false;
+      void TriggerForwardFire (size_t idx);
 
       // Legacy single-CIG members kept for API compat
       Ptr<BleLinkManager> m_cigMasterLm;

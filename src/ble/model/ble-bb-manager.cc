@@ -894,6 +894,79 @@ BleDiagEnabled ()
       s_bgMaintTotal++;
     }
 
+  // TRIGGER-FORWARD: called by EndTransmitWindow when a CIG-managed slave LM
+  // finishes its inbound CE on this BBM. Flushes device queue to LM queues,
+  // then checks all local CIG entries for outbound data and triggers them.
+  void
+    BleBBManager::NotifyCeComplete (Ptr<BleLinkManager> slaveLm)
+    {
+      if (!m_triggerForward) return;
+      if (!m_cigActive || m_cigEntries.empty ()) return;
+
+      // Flush device queue → outbound LM queues (same pattern as CigFireEntry:765)
+      HandlePacket ();
+
+      // Check each CIG entry on this BBM. If the masterLm has pending data
+      // and the radio is free on both sides, trigger the outbound CE.
+      for (size_t idx = 0; idx < m_cigEntries.size (); ++idx)
+      {
+        auto& e = m_cigEntries[idx];
+        if (!e.masterLm || !e.slaveLm) continue;
+
+        // Skip if slaveLm == the one that just completed (self-trigger loop)
+        if (e.slaveLm == slaveLm) continue;
+
+        // Flush slave side too (same as CigFireEntry:767)
+        e.slaveLm->GetBBManager ()->HandlePacket ();
+
+        // Check pending data on master
+        if (!e.masterLm->HasPendingData ()) {
+          s_triggerForwardEmpty++;
+          continue;
+        }
+
+        // Check radio free on both sides
+        bool masterBusy = (GetActiveLinkManager () != nullptr);
+        bool slaveBusy  = (e.slaveLm->GetBBManager ()->GetActiveLinkManager () != nullptr);
+        if (masterBusy || slaveBusy) {
+          s_triggerForwardBusy++;
+          continue;
+        }
+
+        // Trigger: fire the outbound CE immediately with a 200us guard.
+        // Use Simulator::Schedule so the call stack unwinds first.
+        s_triggerForwardFires++;
+        Simulator::Schedule (MicroSeconds (200),
+                             &BleBBManager::TriggerForwardFire, this, idx);
+      }
+    }
+
+  void
+    BleBBManager::TriggerForwardFire (size_t idx)
+    {
+      if (!m_cigActive || idx >= m_cigEntries.size ()) return;
+      auto& e = m_cigEntries[idx];
+      if (!e.masterLm || !e.slaveLm) return;
+
+      // Re-check radio free after 200us guard (something else may have fired)
+      bool masterBusy = (GetActiveLinkManager () != nullptr);
+      bool slaveBusy  = (e.slaveLm->GetBBManager ()->GetActiveLinkManager () != nullptr);
+      if (masterBusy || slaveBusy) {
+        // Don't bump counter again — already counted at NotifyCeComplete time
+        return;
+      }
+
+      // Flush again in case new data arrived during the 200us guard
+      HandlePacket ();
+      e.slaveLm->GetBBManager ()->HandlePacket ();
+
+      if (!e.masterLm->HasPendingData ()) return;
+
+      // Fire the CE pair (same as CigFireEntry:832-833)
+      e.slaveLm->StartTransmitWindow ();
+      e.masterLm->StartTransmitWindow ();
+    }
+
   // Legacy wrappers — kept for backward compat with code that uses single-CIG API
   void
     BleBBManager::CigFire ()

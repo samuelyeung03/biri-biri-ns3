@@ -392,6 +392,8 @@ public:
                     masterBbm->SetBgCoalesceM(m_ble.bgCoalesceM);
                 masterBbm->SetFrameAlignPdus(m_ble.frameAlignPdus);
                 masterBbm->SetQueueWiden(m_ble.queueWiden);
+                if (m_ble.triggerForward)
+                    masterBbm->SetTriggerForward(true);
             } else {
                 // noCig: directly reduce CI on both endpoints.
                 // SetConnInterval is immediate (no pending-instant delay).

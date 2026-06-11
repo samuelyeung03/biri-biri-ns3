@@ -82,4 +82,10 @@ struct BleConfig
 
     // RACAD-AUDIO (round 12): per-LM audio drain-first
     bool     racadAudio            = false;
+
+    // TRIGGER-FORWARD: event-driven relay forwarding. When the inbound CIG-
+    // managed slave CE completes on a relay node, immediately trigger the
+    // outbound CIG entry instead of waiting for the next fixed CIG tick.
+    // Default false (byte-identical to legacy).
+    bool     triggerForward        = false;
 };
