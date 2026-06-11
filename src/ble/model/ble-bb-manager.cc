@@ -933,8 +933,21 @@ BleDiagEnabled ()
           continue;
         }
 
-        // Trigger: fire the outbound CE immediately with a 200us guard.
-        // Use Simulator::Schedule so the call stack unwinds first.
+        // Busy-rate suppression guard: if the target entry's regular CIG timer
+        // fires within 1500us (one PDU round-trip + margin), the triggered CE
+        // would be preempted before delivering any data. Give up — no retry,
+        // no reschedule. The normal CIG anchor tick provides the fallback.
+        if (e.timer.IsPending ()) {
+          Time untilFire = Simulator::GetDelayLeft (e.timer);
+          if (untilFire <= MicroSeconds (1500)) {
+            s_triggerForwardBusy++;
+            continue;
+          }
+        }
+
+        // Trigger: fire the outbound CE after a 200us guard for stack unwind.
+        // If radio is busy at fire time, TriggerForwardFire gives up
+        // (no retry, no reschedule).
         s_triggerForwardFires++;
         Simulator::Schedule (MicroSeconds (200),
                              &BleBBManager::TriggerForwardFire, this, idx);
@@ -948,15 +961,17 @@ BleDiagEnabled ()
       auto& e = m_cigEntries[idx];
       if (!e.masterLm || !e.slaveLm) return;
 
-      // Re-check radio free after 200us guard (something else may have fired)
+      // Re-check radio free (event ordering at same sim-time may intervene)
       bool masterBusy = (GetActiveLinkManager () != nullptr);
       bool slaveBusy  = (e.slaveLm->GetBBManager ()->GetActiveLinkManager () != nullptr);
       if (masterBusy || slaveBusy) {
-        // Don't bump counter again — already counted at NotifyCeComplete time
+        // Busy at fire time — give up, let normal CIG tick handle it.
+        // No retry, no reschedule.
+        s_triggerForwardBusy++;
         return;
       }
 
-      // Flush again in case new data arrived during the 200us guard
+      // Flush again in case new data arrived since NotifyCeComplete check
       HandlePacket ();
       e.slaveLm->GetBBManager ()->HandlePacket ();
 
