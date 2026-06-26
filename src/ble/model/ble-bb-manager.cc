@@ -703,10 +703,11 @@ BleDiagEnabled ()
       }
       m_cigEntries.clear ();
       m_cigActive   = false;
-      m_cigMasterLm = nullptr;
-      m_cigSlaveLm  = nullptr;
-      m_cigBusyMissCount = 0;
-    }
+	      m_cigMasterLm = nullptr;
+	      m_cigSlaveLm  = nullptr;
+	      m_cigBusyMissCount = 0;
+	      m_cigExpiredMissCount = 0;
+	    }
 
   void
     BleBBManager::CigFireEntry (size_t idx)
@@ -714,9 +715,10 @@ BleDiagEnabled ()
       NS_LOG_FUNCTION (this << idx);
       if (!m_cigActive || idx >= m_cigEntries.size ()) return;
 
-      auto& e = m_cigEntries[idx];
+	      auto& e = m_cigEntries[idx];
+	      e.retryDeadline = Simulator::Now () + e.isoInterval;
 
-      // Flush pending relay packets so they're in LM queues before CE fires
+	      // Flush pending relay packets so they're in LM queues before CE fires
       HandlePacket();
       if (e.slaveLm)
         e.slaveLm->GetBBManager()->HandlePacket();
@@ -724,28 +726,38 @@ BleDiagEnabled ()
       e.timer = Simulator::Schedule (e.isoInterval, &BleBBManager::CigFireEntry, this, idx);
 
       // Preempt any active CE on master side so this CIG fire can proceed.
+      // In non-preemptive (Nordic-realistic) mode, skip preemption — the active
+      // CE runs to completion and CIG retries later (same-priority interleaving).
       Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
-      if (masterActive != nullptr) {
+      if (masterActive != nullptr && !m_nonPreemptive) {
         masterActive->ForceEndTransmitWindow ();
       }
       // Preempt any active CE on slave side.
       Ptr<BleLinkManager> slaveActive = e.slaveLm->GetBBManager()->GetActiveLinkManager ();
-      if (slaveActive != nullptr) {
+      if (slaveActive != nullptr && !m_nonPreemptive) {
         slaveActive->ForceEndTransmitWindow ();
       }
 
       bool masterBusy = (GetActiveLinkManager () != nullptr);
       bool slaveBusy  = (e.slaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
 
-      if (!masterBusy && !slaveBusy) {
-        e.slaveLm->StartTransmitWindow ();
-        e.masterLm->StartTransmitWindow ();
-      } else {
-        m_cigBusyMissCount++;
-        e.retry.Cancel ();
-        e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::CigRetryEntry, this, idx);
-      }
-    }
+	      if (!masterBusy && !slaveBusy) {
+	        e.slaveLm->StartTransmitWindow ();
+	        e.masterLm->StartTransmitWindow ();
+	      } else {
+	        m_cigBusyMissCount++;
+	        e.retry.Cancel ();
+	        Time retryDelay = MicroSeconds (200);
+	        if (Simulator::Now () + retryDelay < e.retryDeadline)
+	          {
+	            e.retry = Simulator::Schedule (retryDelay, &BleBBManager::CigRetryEntry, this, idx);
+	          }
+	        else
+	          {
+	            m_cigExpiredMissCount++;
+	          }
+	      }
+	    }
 
   void
     BleBBManager::CigRetryEntry (size_t idx)
@@ -753,27 +765,40 @@ BleDiagEnabled ()
       NS_LOG_FUNCTION (this << idx);
       if (!m_cigActive || idx >= m_cigEntries.size ()) return;
 
-      auto& e = m_cigEntries[idx];
+	      auto& e = m_cigEntries[idx];
+	      if (Simulator::Now () >= e.retryDeadline)
+	        {
+	          m_cigExpiredMissCount++;
+	          return;
+	        }
 
-      Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
-      if (masterActive != nullptr && !masterActive->IsCigManaged ()) {
+	      Ptr<BleLinkManager> masterActive = GetActiveLinkManager ();
+      if (masterActive != nullptr && !masterActive->IsCigManaged () && !m_nonPreemptive) {
         masterActive->ForceEndTransmitWindow ();
       }
       Ptr<BleLinkManager> slaveActive = e.slaveLm->GetBBManager()->GetActiveLinkManager ();
-      if (slaveActive != nullptr && !slaveActive->IsCigManaged ()) {
+      if (slaveActive != nullptr && !slaveActive->IsCigManaged () && !m_nonPreemptive) {
         slaveActive->ForceEndTransmitWindow ();
       }
 
       bool masterBusy = (GetActiveLinkManager () != nullptr);
       bool slaveBusy  = (e.slaveLm->GetBBManager()->GetActiveLinkManager() != nullptr);
 
-      if (!masterBusy && !slaveBusy) {
-        e.slaveLm->StartTransmitWindow ();
-        e.masterLm->StartTransmitWindow ();
-      } else {
-        e.retry = Simulator::Schedule (MicroSeconds (200), &BleBBManager::CigRetryEntry, this, idx);
-      }
-    }
+	      if (!masterBusy && !slaveBusy) {
+	        e.slaveLm->StartTransmitWindow ();
+	        e.masterLm->StartTransmitWindow ();
+	      } else {
+	        Time retryDelay = MicroSeconds (200);
+	        if (Simulator::Now () + retryDelay < e.retryDeadline)
+	          {
+	            e.retry = Simulator::Schedule (retryDelay, &BleBBManager::CigRetryEntry, this, idx);
+	          }
+	        else
+	          {
+	            m_cigExpiredMissCount++;
+	          }
+	      }
+	    }
 
   // Legacy wrappers — kept for backward compat with code that uses single-CIG API
   void
@@ -1080,6 +1105,13 @@ BleDiagEnabled ()
       auto masterLm = pair.masterLm;
       auto slaveLm  = pair.slaveLm;
 
+      // Flush pending relay packets into the LM queues before the CE fires,
+      // mirroring CigFireEntry. Without this the path CE fires on an empty
+      // queue and forwards nothing — path-CEs tick up but 0 packets traverse.
+      HandlePacket ();
+      if (slaveLm)
+        slaveLm->GetBBManager ()->HandlePacket ();
+
       bool masterBusy = (GetActiveLinkManager () != nullptr);
 
       if (!masterBusy)
@@ -1104,4 +1136,3 @@ BleDiagEnabled ()
     }
 
  }
-

@@ -303,9 +303,7 @@ BleDiagEnabled ()
                 //   1M PHY: preamble(1B) + AA(4B) + PDU_hdr(2B) + payload + CRC(3B) = +10B
                 //   2M PHY: preamble(2B) + AA(4B) + PDU_hdr(2B) + payload + CRC(3B) = +11B
                 //   Coded : same fixed overhead as 1M (FEC applied to PDU+CRC only)
-                uint32_t phyOverheadBytes = (m_phyMode == PHY_2M) ? 11u : 10u;
-                txParams->duration = Seconds (
-                    (packet->GetSize () + phyOverheadBytes) * 8.0 / GetBitrate ());
+	                txParams->duration = GetTxDurationForBytes (packet->GetSize ());
 				txParams->packet = packet;
 				txParams->txPhy = GetObject<SpectrumPhy> ();
                 SetTxPowerSpectralDensity(m_channelIndex,m_power);
@@ -627,20 +625,31 @@ BleDiagEnabled ()
        return m_phyMode;
      }
 
-   double
-     BlePhy::GetBitrate () const
-     {
-       switch (m_phyMode)
-         {
+	   double
+	     BlePhy::GetBitrate () const
+	     {
+	       switch (m_phyMode)
+	         {
            case PHY_2M:       return 2e6;
            case PHY_CODED_S8: return 125e3;
            case PHY_CODED_S2: return 500e3;
            default:           return 1e6;   // PHY_1M
-         }
-     }
+	         }
+	     }
 
-   void
-     BlePhy::SetChannelIndex (uint8_t channelIndex)
+	   Time
+	     BlePhy::GetTxDurationForBytes (size_t payloadBytes) const
+	     {
+	       // BLE on-air time (Vol 6 Part B section 2.2):
+	       // 1M PHY uses a 1-byte preamble; 2M uses a 2-byte preamble.
+	       // The coded PHYs use the same fixed byte accounting as 1M here, with
+	       // their lower effective bitrate carrying the FEC expansion.
+	       uint32_t phyOverheadBytes = (m_phyMode == PHY_2M) ? 11u : 10u;
+	       return Seconds ((payloadBytes + phyOverheadBytes) * 8.0 / GetBitrate ());
+	     }
+
+	   void
+	     BlePhy::SetChannelIndex (uint8_t channelIndex)
      {
         m_channelIndex = channelIndex;
      }

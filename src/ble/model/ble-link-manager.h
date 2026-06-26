@@ -126,6 +126,11 @@ namespace ns3 {
       // Uses BleBBManager::UpdateSingleLinkCI to find a free slot.
       void UpdateSingleConnInterval (Time newInterval);
 
+      // Same as UpdateSingleConnInterval but also applies a TX-window offset.
+      // Used for Nordic-realistic interleaved scheduling: path links are staggered
+      // within the connection interval so their CEs never overlap.
+      void UpdateSingleConnIntervalWithOffset (Time newInterval, Time offset);
+
       // CIS support: cancel the pending CE timer and reschedule it to fire at
       // an exact absolute simulation time.  Used after a triggered-early CE to
       // snap the link back to its original slot offset so it does not drift
@@ -144,10 +149,42 @@ namespace ns3 {
       void SetSuperframeManaged (bool v) { m_superframeManaged = v; }
       bool IsSuperframeManaged  ()       { return m_superframeManaged; }
 
-      // HCI-style TX-complete callback: fires each time a PDU is dequeued
-      // and transmitted over the air. Used for app-level flow control.
+      // Connection-event priority for the superframe (ACL-based) scheduler.
+      // Higher value = higher priority. When a higher-priority link's CE anchor
+      // arrives while a lower-priority link holds the radio (and has not yet
+      // committed a real PDU to air this CE), the lower-priority CE yields —
+      // mirroring how MPSL/NimBLE/Zephyr grant the slot by priority and skip the
+      // loser, with run-to-completion at the PDU level (no mid-air truncation).
+      // Background links are set above path links so bg CEs win on collision;
+      // path CEs (tiny CI) fire far more often, so the occasional yield is
+      // harmless and the link survives on supervision timeout.
+      void     SetCePriority (uint8_t p) { m_cePriority = p; }
+      uint8_t  GetCePriority () const    { return m_cePriority; }
+
+      // Reset the ARQ sequence state (SN / NESN / received-peer fields) to the
+      // connection-setup initial value. Must be called on BOTH endpoints of a
+      // link together so they restart the SN handshake in lockstep. Used by the
+      // highway CI-reduce re-anchor: re-anchoring cancels and reschedules the CE
+      // timers, and the asymmetric keepalive/data exchange before the re-anchor
+      // can leave the two endpoints' SN counters mismatched — after which every
+      // poll looks like a duplicate (ManageSequenceNumberRX returns false) and
+      // the slave never accepts the master's poll to send its queued data.
+      void ResetArqState ()
+      {
+        m_sequenceNumber = false;
+        m_nextExpectedSequenceNumber = false;
+	        m_receivedPeerSN = false;
+	        m_receivedPeerNESN = false;
+	        SetCurrentPacket (nullptr);
+	        m_onePacketSend = false;
+	        m_txCompletePending = false;
+	      }
+
+      // HCI-style TX-complete callback: fires when a pending data PDU is
+      // acknowledged by the peer's NESN field. Used for app-level flow control.
       void SetTxCompleteCallback (ns3::Callback<void, Ptr<BleLinkManager>> cb)
       { m_txCompleteCb = cb; }
+      void NotifyTxCompleteIfAcked ();
 
       // CIS pipeline: cancel the pending CE timer, re-anchor the transmit-window
       // offset to newOffset, and schedule the next window using offset-based
@@ -261,7 +298,7 @@ namespace ns3 {
       // should be a random number
       void SetHopIncrement (uint8_t hopIncrement);
 
-      void ManageChannelSelection ();
+      void ManageChannelSelection (bool updatePhy = true);
 
       bool IsUsedChannel (uint8_t channelIndex);
       void SetUsedChannels (std::vector<uint8_t> usedChannels);
@@ -284,12 +321,18 @@ namespace ns3 {
       // sinds last connection establishment. This value is
       // set to false by the SetLastTimeConnectionEstablished()
       // function, set to true by SetLastTransmitWindowTime ()
-      bool m_firstTransmitWindowDone;
-      bool m_cigManaged = false;    // true ⇒ PrepareNextTransmitWindow is a no-op
-      bool m_superframeManaged = false; // true ⇒ driven by superframe scheduler
-      Callback<void, Ptr<BleLinkManager>> m_txCompleteCb;
+	      bool m_firstTransmitWindowDone;
+	      bool m_cigManaged = false;    // true ⇒ PrepareNextTransmitWindow is a no-op
+	      bool m_superframeManaged = false; // true ⇒ driven by superframe scheduler
+	      uint8_t m_cePriority = 0;     // superframe CE priority; higher wins on collision
+	      Callback<void, Ptr<BleLinkManager>> m_txCompleteCb;
+	      bool m_txCompletePending = false;
 
-      EventId m_nextWindow;
+	      bool CanFitAnotherDataExchange (uint32_t currentPacketBytes) const;
+	      Time GetRemainingWindowTime (Time guard = MicroSeconds (0)) const;
+	      bool WaitForPeerResponseUntilWindowEnd ();
+
+	      EventId m_nextWindow;
       EventId m_endOfCurrentWindow;
 
       State currentState;
@@ -356,4 +399,3 @@ namespace ns3 {
   };
 }
 #endif /* BLE_LINK_MANAGER_H */
-

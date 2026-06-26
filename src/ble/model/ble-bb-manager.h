@@ -166,10 +166,11 @@ namespace ns3 {
       // CIG scheduler — models BLE CIS by running a dedicated periodic
       // timer on ISO_Interval that is completely independent of all GATT
       // m_nextWindow timers.  The timer fires StartTransmitWindow on the
-      // registered CIS LM; if the radio is busy it retries as soon as the
-      // current CE ends (EndTransmitWindow clears m_activeLinkManager to
-      // nullptr, which is the hook we poll).  GATT timers are never
-      // touched.
+      // registered CIS LM; if the radio is busy it retries within the current
+      // ISO interval until the current CE ends (EndTransmitWindow clears
+      // m_activeLinkManager to nullptr, which is the hook we poll).  If the
+      // interval expires first, that CIG event is counted as missed and the
+      // next anchor handles the next period.  GATT timers are never touched.
       // ---------------------------------------------------------------
 
       // Register the LM pair for this hop and start the CIG on anchorTime.
@@ -185,9 +186,17 @@ namespace ns3 {
 
       bool HasCig () const { return m_cigActive; }
 
+      // Nordic-realistic non-preemptive mode: when enabled, CIG fires do NOT
+      // call ForceEndTransmitWindow on active ACL CEs.  Instead they retry only
+      // within the current ISO interval, then miss the event if the radio stays
+      // busy (run-to-completion).
+      void SetNonPreemptive (bool v) { m_nonPreemptive = v; }
+      bool IsNonPreemptive () const  { return m_nonPreemptive; }
+
       // Number of times CigFire found the radio busy and had to defer.
       // Useful for diagnosing background-GATT phase collisions with CIS.
       uint32_t GetCigBusyMissCount () const { return m_cigBusyMissCount; }
+      uint32_t GetCigExpiredMissCount () const { return m_cigExpiredMissCount; }
 
       // ---------------------------------------------------------------
       // Superframe scheduler — time-partitions the radio into a
@@ -221,14 +230,17 @@ namespace ns3 {
       // CIG state — supports multiple link pairs per BBM (relay nodes)
       struct CigEntry {
         Ptr<BleLinkManager> masterLm;
-        Ptr<BleLinkManager> slaveLm;
-        Time                isoInterval;
-        EventId             timer;
-        EventId             retry;
+	Ptr<BleLinkManager> slaveLm;
+	Time                isoInterval;
+	Time                retryDeadline;
+	EventId             timer;
+	EventId             retry;
       };
       bool                    m_cigActive    = false;
+      bool                    m_nonPreemptive = false;
       std::vector<CigEntry>   m_cigEntries;
       uint32_t                m_cigBusyMissCount = 0;
+      uint32_t                m_cigExpiredMissCount = 0;
 
       // Legacy single-CIG members kept for API compat
       Ptr<BleLinkManager> m_cigMasterLm;
@@ -292,4 +304,3 @@ namespace ns3 {
 }
 
 #endif /* BLE_BB_MANAGER_H */
-

@@ -834,6 +834,23 @@ namespace ns3 {
      }
 
    void
+     BleLinkManager::UpdateSingleConnIntervalWithOffset (Time newInterval, Time offset)
+     {
+       NS_LOG_FUNCTION (this << newInterval << offset);
+
+       // Apply CI + offset change IMMEDIATELY (cancel pending window and
+       // reschedule with new params).  Unlike UpdateSingleConnInterval which
+       // uses counter-relative instants, this applies atomically on both sides
+       // regardless of connEventCounter state — critical for dense meshes where
+       // asymmetric skips can desynchronize counter-based instants.
+       m_nextWindow.Cancel ();
+       m_connInterval = newInterval;
+       SetTransmitWindowOffset (offset);
+       m_firstTransmitWindowDone = false;
+       PrepareNextTransmitWindow ();
+     }
+
+   void
      BleLinkManager::SetPendingUpdate (uint16_t instant, Time ci, Time offset)
      {
        NS_LOG_FUNCTION (this << instant << ci << offset);
@@ -867,7 +884,7 @@ namespace ns3 {
        PrepareNextTransmitWindow ();
      }
 
-  bool 
+  bool
      BleLinkManager::ManageSequenceNumberTX(void)
      {
        NS_LOG_FUNCTION (this << m_sequenceNumber << m_receivedPeerNESN);
@@ -889,9 +906,9 @@ namespace ns3 {
        }
      }
 
-  bool 
-     BleLinkManager::ManageSequenceNumberRX(void)
-     {
+	   bool
+	     BleLinkManager::ManageSequenceNumberRX(void)
+	     {
        NS_LOG_FUNCTION (this << m_receivedPeerSN << m_nextExpectedSequenceNumber);
        // m_nextExpectedSequenceNumber is the SN we expect the peer to send us.
        // If the received SN matches our expectation, this is new data; advance
@@ -907,11 +924,101 @@ namespace ns3 {
        {
          NS_LOG_INFO ("Received old/duplicate data, ignoring");
          return false;
-       }
-     }
+	       }
+		     }
 
-   void
-     BleLinkManager::SendNextPacket()
+	   void
+	     BleLinkManager::NotifyTxCompleteIfAcked ()
+	     {
+	       if (!m_txCompletePending || this->GetCurrentPacket () == nullptr)
+	         {
+	           return;
+	         }
+
+	       BleMacHeader sentHdr;
+	       this->GetCurrentPacket ()->PeekHeader (sentHdr);
+	       if (sentHdr.GetLLID () != 0b10 || sentHdr.GetLength () == 0)
+	         {
+	           m_txCompletePending = false;
+	           return;
+	         }
+
+	       // The peer's NESN says which SN it expects next.  If it differs from
+	       // our current SN, the peer accepted the pending data PDU.
+	       if (m_receivedPeerNESN != m_sequenceNumber)
+	         {
+	           m_txCompletePending = false;
+	           if (!m_txCompleteCb.IsNull ())
+	             {
+	               m_txCompleteCb (Ptr<BleLinkManager> (this));
+	             }
+	         }
+	     }
+
+	   Time
+	     BleLinkManager::GetRemainingWindowTime (Time guard) const
+	     {
+	       Time end = m_lastTransmitWindowTime + m_transmitWindowSize;
+	       Time remaining = end - Simulator::Now () - guard;
+	       return (remaining > Time (0)) ? remaining : MicroSeconds (0);
+	     }
+
+	   bool
+	     BleLinkManager::CanFitAnotherDataExchange (uint32_t currentPacketBytes) const
+	     {
+	       if (m_queue == nullptr || m_queue->IsEmpty () || m_bbManager == nullptr)
+	         {
+	           return false;
+	         }
+
+	       Ptr<BlePhy> phy = m_bbManager->GetPhy ();
+	       if (phy == nullptr)
+	         {
+	           return false;
+	         }
+
+	       Ptr<const QueueItem> nextItem = m_queue->Peek ();
+	       uint32_t nextPacketBytes = nextItem ? nextItem->GetSize () : currentPacketBytes;
+	       const Time txPrep = MicroSeconds (static_cast<uint64_t> (TX_PREP_TIME));
+	       const Time tIfs = MicroSeconds (T_IFS);
+	       const Time guard = MicroSeconds (80);
+	       const Time emptyAck =
+	           phy->GetTxDurationForBytes (BleMacHeader ().GetSerializedSize ());
+
+	       Time needed =
+	           txPrep + phy->GetTxDurationForBytes (currentPacketBytes) +
+	           tIfs + txPrep + emptyAck +
+	           tIfs + txPrep + phy->GetTxDurationForBytes (nextPacketBytes) +
+	           tIfs + txPrep + emptyAck +
+	           guard;
+
+		       return GetRemainingWindowTime () >= needed;
+		     }
+
+	   bool
+	     BleLinkManager::WaitForPeerResponseUntilWindowEnd ()
+	     {
+	       if (m_endOfCurrentWindow.IsPending ())
+	         {
+	           m_endOfCurrentWindow.Cancel ();
+	         }
+
+	       Time slotTime = GetRemainingWindowTime ();
+	       if (slotTime <= MicroSeconds (0))
+	         {
+	           this->GetBBManager()->SetActiveLinkManager (0);
+	           return false;
+	         }
+
+	       m_endOfCurrentWindow = Simulator::Schedule (
+	           slotTime,
+	           &BleLinkManager::EndTransmitWindow, this);
+	       this->GetBBManager()->GetLinkController()->PrepareForReception (this);
+	       return true;
+	     }
+
+	   void
+	     BleLinkManager::SendNextPacket()
      {
        NS_LOG_FUNCTION (this);
        NS_ASSERT (this->GetState() != SCANNER ); // A scanner cannot send data.
@@ -959,19 +1066,20 @@ namespace ns3 {
                  NS_ASSERT (bmh1.GetDestAddr() == Mac16Address("ff:ff"));
                }
                
-               bmh1.SetLLID(0b10);
-               bmh1.SetNESN(m_nextExpectedSequenceNumber);
-               bmh1.SetSN(m_sequenceNumber);
-               // More data to send
-               bmh1.SetMD(! m_queue->IsEmpty ());
-               this->SetMyLastMD(! m_queue->IsEmpty ());
-               //bmh1.SetLength(item->GetPacket ()->GetSize());
-               bmh1.SetLength(1);
-               packet->AddHeader(bmh1);
-               this->SetCurrentPacket (packet);
-               m_onePacketSend =true;
-               if (!m_txCompleteCb.IsNull ())
-                 m_txCompleteCb (Ptr<BleLinkManager>(this));
+	               bmh1.SetLLID(0b10);
+	               bmh1.SetNESN(m_nextExpectedSequenceNumber);
+	               bmh1.SetSN(m_sequenceNumber);
+	               uint32_t currentPacketBytes =
+	                 packet->GetSize () + bmh1.GetSerializedSize ();
+	               bool moreDataFits = CanFitAnotherDataExchange (currentPacketBytes);
+	               bmh1.SetMD(moreDataFits);
+	               this->SetMyLastMD(moreDataFits);
+	               //bmh1.SetLength(item->GetPacket ()->GetSize());
+	               bmh1.SetLength(1);
+	               packet->AddHeader(bmh1);
+	               this->SetCurrentPacket (packet);
+	               m_onePacketSend =true;
+	               m_txCompletePending = true;
              }
              else
              {
@@ -1054,35 +1162,33 @@ namespace ns3 {
      }
 
    void
-     BleLinkManager::HandleTXDone ()
-     {
-       NS_LOG_FUNCTION (this);
-       this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
-       bool masterMustAck = (expectedRole == MASTER_ROLE);
+	     BleLinkManager::HandleTXDone ()
+	     {
+	       NS_LOG_FUNCTION (this);
+	       this->GetBBManager()->GetPhy()->ChangeState(BlePhy::State::IDLE);
+		       bool masterMustAck = (expectedRole == MASTER_ROLE);
 
-       if (GetPeerHasMoreData() || masterMustAck)
-       {
-         if (m_endOfCurrentWindow.IsPending())
-           m_endOfCurrentWindow.Cancel();
-         Time slotTime;
-         if (m_superframeManaged || m_cigManaged)
-         {
-           // Extend by one PDU round-trip, but cap total CE at txWindow.
-           Time elapsed = Simulator::Now () - GetLastTransmitWindowTime ();
-           Time remaining = GetTransmitWindowSize () - elapsed;
-           slotTime = std::min (MicroSeconds (1500), remaining);
-           if (slotTime <= MicroSeconds (0))
-           {
-             this->GetBBManager()->SetActiveLinkManager(0);
-             return;
-           }
-         }
-         else
-         {
-           int numLinks = 0;
-           for (auto& lm2 : this->GetBBManager()->GetAllLinkManagers())
-             if (lm2->GetExpectedRole() == MASTER_ROLE || lm2->GetExpectedRole() == SLAVE_ROLE)
-               numLinks++;
+	       if (GetPeerHasMoreData() || masterMustAck)
+	       {
+	         Time slotTime;
+	         if (m_superframeManaged || m_cigManaged || this->GetBBManager()->IsNonPreemptive())
+	         {
+	           // Wait for the peer response until the CE budget is exhausted.
+           // A fixed 1.5 ms guard is too short for DLE-sized BLE PDUs on 1M
+           // PHY (~2 ms on-air), causing the receiver to clear activeLM before
+           // the PHY delivers a valid packet.  The txWindow cap still prevents
+           // overflow into the adjacent non-preemptive timeslot.
+	           WaitForPeerResponseUntilWindowEnd ();
+	           return;
+	         }
+	         else
+	         {
+	           if (m_endOfCurrentWindow.IsPending())
+	             m_endOfCurrentWindow.Cancel();
+	           int numLinks = 0;
+	           for (auto& lm2 : this->GetBBManager()->GetAllLinkManagers())
+	             if (lm2->GetExpectedRole() == MASTER_ROLE || lm2->GetExpectedRole() == SLAVE_ROLE)
+	               numLinks++;
            if (numLinks < 2) numLinks = 2;
            slotTime = GetConnInterval() / numLinks;
            if (this->GetBBManager()->HasCig())
@@ -1093,14 +1199,11 @@ namespace ns3 {
              &BleLinkManager::EndTransmitWindow, this);
          this->GetBBManager()->GetLinkController()->PrepareForReception(this);
        }
-       else if (m_cigManaged && GetMyLastMD())
-       {
-          // CIG slave sent with MD=1: wait for master's ACK to send next PDU
-          if (m_endOfCurrentWindow.IsPending()) m_endOfCurrentWindow.Cancel();
-          m_endOfCurrentWindow = Simulator::Schedule(MicroSeconds(1500),
-              &BleLinkManager::EndTransmitWindow, this);
-          this->GetBBManager()->GetLinkController()->PrepareForReception(this);
-       }
+	       else if (m_cigManaged && GetMyLastMD())
+	       {
+	          // CIG slave sent with MD=1: wait for master's ACK to send next PDU
+	          WaitForPeerResponseUntilWindowEnd ();
+	       }
        else
        {
           this->GetBBManager()->SetActiveLinkManager(0);
@@ -1155,14 +1258,23 @@ namespace ns3 {
          }
          else
          {
+           // Count only links with CI <= this link's CI (peers that can
+           // realistically fire in the same period).  Background links with
+           // much larger CI fire rarely and should not shrink the CE budget
+           // of fast path links.  (Nordic-realistic: path links get their
+           // full txWindow; bg links share what remains.)
+           Time myCI = GetConnInterval ();
            int numLinks = 0;
            for (auto& lm2 : this->GetBBManager()->GetAllLinkManagers())
-             if (lm2->GetExpectedRole() == MASTER_ROLE || lm2->GetExpectedRole() == SLAVE_ROLE)
+             if ((lm2->GetExpectedRole() == MASTER_ROLE || lm2->GetExpectedRole() == SLAVE_ROLE)
+                 && lm2->GetConnInterval() <= myCI)
                numLinks++;
            if (numLinks < 2) numLinks = 2;
            slotTime = GetConnInterval() / numLinks;
-           // Cap non-CIG CE duration so background links don't block CIG fires.
-           if (this->GetBBManager()->HasCig())
+           // Cap CE duration to txWindow so background links don't block
+           // fast path links.  Active in non-preemptive mode (Nordic model)
+           // and when CIG is present.
+           if (this->GetBBManager()->HasCig() || this->GetBBManager()->IsNonPreemptive())
              slotTime = std::min(slotTime, GetTransmitWindowSize());
          }
          m_endOfCurrentWindow = Simulator::Schedule (
@@ -1202,7 +1314,7 @@ namespace ns3 {
                &BleLinkController::PrepareForReception,
                this->GetBBManager()->GetLinkController(),
                this);
-               
+
          }
          else if (expectedRole == CONNECTIONLESS_ROLE )
          {
@@ -1247,13 +1359,36 @@ namespace ns3 {
        }
        else
        {
-         NS_LOG_INFO (this << " The BB manager " << this->GetBBManager() 
-             << " is busy, this tx window will be skipped,  my link = " 
-             << this->GetAssociatedLink() << " Active LM = " 
-             << this->GetBBManager()->GetActiveLinkManager() 
+         // Superframe (ACL-based) priority arbitration: a higher-priority link
+         // whose CE anchor arrives while a lower-priority link holds the radio
+         // claims the slot — but only if the active link has not yet committed
+         // a real PDU to air this CE (m_onePacketSend). This mirrors how
+         // MPSL/NimBLE/Zephyr grant the slot by priority and skip the loser,
+         // with run-to-completion at the PDU level (never truncate an on-air
+         // packet). Background links carry higher priority than path links, so
+         // a colliding path CE yields; path CEs (tiny CI) fire far more often
+         // so the occasional yield is harmless.
+         Ptr<BleLinkManager> activeLm = this->GetBBManager()->GetActiveLinkManager();
+         if (activeLm != nullptr && activeLm != this
+             && m_cePriority > activeLm->GetCePriority()
+             && !activeLm->GetOnePacketSend())
+         {
+           NS_LOG_INFO (this << " preempting lower-priority active LM " << activeLm
+               << " (my prio=" << (int)m_cePriority
+               << " > active prio=" << (int)activeLm->GetCePriority() << ")");
+           activeLm->ForceEndTransmitWindow ();
+           // Radio is now free; re-enter the grant path for this CE.
+           StartTransmitWindow ();
+           return;
+         }
+
+         NS_LOG_INFO (this << " The BB manager " << this->GetBBManager()
+             << " is busy, this tx window will be skipped,  my link = "
+             << this->GetAssociatedLink() << " Active LM = "
+             << this->GetBBManager()->GetActiveLinkManager()
              << " current PHY state = " << this->GetBBManager()->GetPhyState());
          NS_ASSERT (this->GetBBManager()->GetActiveLinkManager() != this);
-         NS_ASSERT (this->GetBBManager()->GetActiveLinkManager()->GetBBManager() 
+         NS_ASSERT (this->GetBBManager()->GetActiveLinkManager()->GetBBManager()
              == this->GetBBManager());
 
          // This can be false only if the active link manager 
@@ -1292,7 +1427,9 @@ namespace ns3 {
 
          SetLastTransmitWindowTime(Simulator::Now());
          PrepareNextTransmitWindow ();
-         ManageChannelSelection ();
+         // The skipped link still consumes its next hop, but it must not
+         // retune the node's shared PHY while another link owns the radio.
+         ManageChannelSelection (false);
        }
      }
 
@@ -1361,7 +1498,7 @@ namespace ns3 {
 
 
    void
-     BleLinkManager::ManageChannelSelection ()
+    BleLinkManager::ManageChannelSelection (bool updatePhy)
      {
        NS_LOG_FUNCTION (this);
        m_unmappedChannelIndex = (m_lastUnmappedChannelIndex + m_hopIncrement) % 37;
@@ -1380,11 +1517,14 @@ namespace ns3 {
        }
        m_lastUnmappedChannelIndex = m_unmappedChannelIndex;
       
-       // Make sure PHY listens / sends on this channel
-       this->GetBBManager()->GetPhy()->SetChannel(
-           this->GetBBManager()->GetLinkController()->
-           GetChannelBasedOnChannelIndex (m_dataChannelIndex));
-       this->GetBBManager()->GetPhy()->SetChannelIndex(m_dataChannelIndex);
+       if (updatePhy)
+       {
+         // Make sure PHY listens / sends on this channel
+         this->GetBBManager()->GetPhy()->SetChannel(
+             this->GetBBManager()->GetLinkController()->
+             GetChannelBasedOnChannelIndex (m_dataChannelIndex));
+         this->GetBBManager()->GetPhy()->SetChannelIndex(m_dataChannelIndex);
+       }
        NS_LOG_INFO (this << " Current Channel Index is : " 
            << int(m_dataChannelIndex) );
      }
@@ -1444,4 +1584,3 @@ namespace ns3 {
 
 
 }
-

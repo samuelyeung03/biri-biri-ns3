@@ -2,6 +2,7 @@
 #include "ns3/ble-helper.h"
 #include "ns3/ble-bb-manager.h"
 #include "ns3/ble-link-manager.h"
+#include "ns3/ble-mac-header.h"
 #include "ns3/ble-net-device.h"
 #include "ns3/core-module.h"
 #include "ns3/header.h"
@@ -23,9 +24,15 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+// Credit-based saturating source (needs only ns3 headers + the BLE constants
+// pulled in transitively via ble-bb-manager.h / ble-link-manager.h above).
+// Does NOT depend on the deleted AodvRouting.h.
+#include "../biri-biri/src/mesh/BackpressureSource.h"
 
 using namespace ns3;
 
@@ -203,6 +210,7 @@ static uint32_t g_packetSize = 200;
 // Set to 0 to disable (raw PacketSocket mode).
 static uint32_t g_gattOverhead = 7;
 static uint32_t g_nNodes = 20;
+static std::string g_topology = "random";
 static uint16_t g_port = 5000;
 static uint32_t g_ttl = 6;
 static uint32_t g_srcNode = 0;
@@ -219,7 +227,22 @@ static uint32_t g_lastSourceFwdCount = 0;
 
 
 static Time g_discoveryInterval = MilliSeconds(100); // adv 100 ms, scan interval 100 ms
-static Time g_sourceInterval = MilliSeconds(100);    // 10 packets/s
+static uint32_t g_srcIntervalMs = 100;                // fixed-source interval, 10 packets/s
+static Time g_sourceInterval = MilliSeconds(100);
+static double g_sourceStopMargin = 2.0;               // final drain-only window for all sources
+// Drain-driven watermark source (ported from biri-biri/test). When --saturate
+// is set, the BackpressureSource keeps the next-hop BLE link queue primed to a
+// small fixed watermark (a couple of fragments), refilling on ACKed local drain
+// via the LM TX-complete hook. This keeps the CIG pipeline full so multi-PDU relay
+// forwarding can deliver many packets per connection event instead of one
+// packet per fixed 100ms SourceTick, while stalls auto-throttle injection.
+static bool     g_saturate    = false;
+static BackpressureSource g_bpSource;
+// --fastIso: tie the CIG ISO_Interval to postRouteCi (e.g. 7.5ms) instead of
+// the 250ms connInterval. This is the dominant throughput lever — without it
+// the CIG fires only 4x/s and throughput is capped near 13kbps regardless of
+// the source rate. Off by default to preserve the 100%-PDR baseline.
+static bool     g_fastIso      = false;
 // (g_cacheWindow removed — seenCache is now a permanent set, no time expiry)
 static Time g_linkTimeout = Seconds(3600); // Large supervision timeout — links should never time out during simulation.
 // (Real BLE spec max is 32s; the simulator warns but accepts larger values.)
@@ -230,6 +253,9 @@ static double g_relayPause = 0.0;        // seconds pause between relay waypoint
 static double g_relayStepMs = 100.0;     // relay movement update period in ms
 static double g_relayWaypointMs = 1000.0; // choose a new waypoint every 1 second
 static bool g_noLoss = false;            // --noLoss: disable PHY bit-error model
+static std::string g_phyModeArg = "2M";
+static BlePhy::PhyMode g_selectedPhyMode = BlePhy::PHY_2M;
+static uint32_t g_bpWatermark = 0;        // 0 = estimate from event-window airtime
 static bool g_traceFlood = false;        // --traceFlood: per-packet flood routing traces
 
 // Hook set by FloodTest.h after BleNode is available.
@@ -267,6 +293,66 @@ IsTraceNode(uint32_t nodeId)
 {
     return (g_traceNodeA >= 0 && nodeId == static_cast<uint32_t>(g_traceNodeA)) ||
            (g_traceNodeB >= 0 && nodeId == static_cast<uint32_t>(g_traceNodeB));
+}
+
+static bool
+ParsePhyMode(const std::string& s, BlePhy::PhyMode& mode)
+{
+    if (s == "1M")
+    {
+        mode = BlePhy::PHY_1M;
+        return true;
+    }
+    if (s == "2M")
+    {
+        mode = BlePhy::PHY_2M;
+        return true;
+    }
+    if (s == "CodedS8")
+    {
+        mode = BlePhy::PHY_CODED_S8;
+        return true;
+    }
+    if (s == "CodedS2")
+    {
+        mode = BlePhy::PHY_CODED_S2;
+        return true;
+    }
+    return false;
+}
+
+static const char*
+PhyModeName(BlePhy::PhyMode mode)
+{
+    switch (mode)
+    {
+    case BlePhy::PHY_1M:
+        return "1M";
+    case BlePhy::PHY_2M:
+        return "2M";
+    case BlePhy::PHY_CODED_S8:
+        return "CodedS8";
+    case BlePhy::PHY_CODED_S2:
+        return "CodedS2";
+    default:
+        return "unknown";
+    }
+}
+
+static double
+PhyBitrateMbps(BlePhy::PhyMode mode)
+{
+    switch (mode)
+    {
+    case BlePhy::PHY_2M:
+        return 2.0;
+    case BlePhy::PHY_CODED_S8:
+        return 0.125;
+    case BlePhy::PHY_CODED_S2:
+        return 0.5;
+    default:
+        return 1.0;
+    }
 }
 
 // First byte of every non-Flood packet — tells the receiver how to parse it.
@@ -829,6 +915,10 @@ class DsrDataHeader : public Header
 // waiting up to CI/2 for the next scheduled connection event, reducing
 // per-hop latency from ~CI/2 ≈ 15 ms to the CE round-trip ≈ 1 ms.
 static bool   g_biriBiri      = false;   // --biri-biri: enable CIS on route
+static bool   g_superframe    = false;   // --superframe: enable superframe scheduling
+// Superframe period in 1.25ms units (maintenance window + path data window).
+// 160 units = 200 ms.  Path CI reuses g_postRouteCiUnits (or 6 if disabled).
+static uint32_t g_sfPeriodUnits = 160;
 
 // One CisHop per directed hop (fromNode → toNode) on the active route.
 struct CisHop {
@@ -876,6 +966,10 @@ static double g_linkRange = 50.0;
 // leaving a ≥2 ms guard gap — above the BLE spec 1.25 ms minimum.
 static uint32_t g_nbConnInterval = 80;
 static uint32_t g_postRouteCiUnits = 0;  // 0 = disabled; >0 = highway CI (1.25ms units)
+static std::string g_ciPolicy = "static"; // static or random, applied to initial background links
+static uint32_t g_ciMinUnits = 0;          // 0 = use g_nbConnInterval
+static uint32_t g_ciMaxUnits = 0;          // 0 = use g_nbConnInterval
+static Ptr<UniformRandomVariable> g_ciPolicyRv;
 // Hook set by FloodTest.h: called when a CI-reduce packet arrives at a relay.
 static std::function<void(uint32_t nodeId, uint32_t prevHop, uint32_t newCiUnits)>
     g_onCiReduce;
@@ -885,6 +979,15 @@ static std::function<void(uint32_t nodeId, uint32_t prevHop, uint32_t newCiUnits
 static std::vector<std::set<uint32_t>> g_nodeUsedSlots;
 // Maps (min_node, max_node) -> TX-window slot, for cleanup when links are dropped.
 static std::map<std::pair<uint32_t, uint32_t>, uint32_t> g_linkSlotMap;
+
+// Nordic-realistic interleaved scheduling: per-node count of path links assigned.
+// Used to compute staggered CE offsets within the path connection interval.
+static std::vector<uint32_t> g_nodePathLinkCount;
+// Per-node: absolute time (us) when the first path link's CE was anchored.
+// Used to phase-synchronize subsequent path links on the same node.
+static std::vector<uint64_t> g_nodePathAnchorUs;
+// T_IFS (inter-frame space) in milliseconds - BLE spec 150us.
+static constexpr double T_IFS_MS = 0.15;
 
 static uint32_t g_txCount = 0;
 static uint32_t g_rxCount = 0;
@@ -929,6 +1032,10 @@ static void DrainRelayBuffer(uint32_t fromNode); // forward declaration
 static uint64_t g_dstDeliveredCount = 0;
 static uint64_t g_dstLatencySumUs = 0;
 static uint64_t g_dstHopSum = 0;
+static std::vector<uint64_t> g_dstOwdSamplesUs;
+static uint64_t g_dstOwdLe100Ms = 0;
+static uint64_t g_dstOwdLe150Ms = 0;
+static uint64_t g_dstOwdLe300Ms = 0;
 static uint64_t g_hopDelayCount = 0;
 static uint64_t g_hopDelaySumUs = 0;
 static uint64_t g_hopDelayMinUs = std::numeric_limits<uint64_t>::max();
@@ -945,6 +1052,36 @@ static std::function<void(uint32_t nodeId, uint32_t pktSize, uint64_t owdUs)>
 static uint64_t g_lastLinkCreateTimeUs = 0;
 // Network convergence time: time of first data delivery at dst (µs since sim start).
 static uint64_t g_firstDeliveryTimeUs  = 0;
+
+static void
+RecordDstDelivery(uint64_t owdUs, uint32_t hops)
+{
+    g_dstLatencySumUs += owdUs;
+    g_dstHopSum += hops;
+    g_dstDeliveredCount++;
+    g_dstOwdSamplesUs.push_back(owdUs);
+    if (owdUs <= 100000ULL)
+        g_dstOwdLe100Ms++;
+    if (owdUs <= 150000ULL)
+        g_dstOwdLe150Ms++;
+    if (owdUs <= 300000ULL)
+        g_dstOwdLe300Ms++;
+    if (g_firstDeliveryTimeUs == 0)
+        g_firstDeliveryTimeUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
+}
+
+static double
+PercentileMs(const std::vector<uint64_t>& sortedUs, double q)
+{
+    if (sortedUs.empty())
+    {
+        return 0.0;
+    }
+    q = std::max(0.0, std::min(1.0, q));
+    const double pos = std::ceil(q * static_cast<double>(sortedUs.size())) - 1.0;
+    const size_t idx = static_cast<size_t>(std::max(0.0, pos));
+    return static_cast<double>(sortedUs[std::min(idx, sortedUs.size() - 1)]) / 1000.0;
+}
 
 // === BLE MAC-level diagnostic counters ===
 // These count events at the BLE link-layer, below the flood application.
@@ -1281,6 +1418,51 @@ GetBleDevice(uint32_t nodeId)
 }
 
 static uint32_t
+GetDataRoutingHeaderSize()
+{
+    switch (g_routingMode)
+    {
+    case RoutingMode::FLOOD:
+        return FloodHeader().GetSerializedSize();
+    case RoutingMode::AODV:
+    case RoutingMode::AOMDV:
+        return AodvDataHeader().GetSerializedSize();
+    default:
+        return DsrDataHeader().GetSerializedSize();
+    }
+}
+
+static uint32_t
+GetControllerDataPduBytes()
+{
+    return g_packetSize + g_gattOverhead + GetDataRoutingHeaderSize() +
+           BleMacHeader().GetSerializedSize();
+}
+
+static uint32_t
+EstimateBackpressureWatermark(Ptr<BlePhy> phy, Time eventWindow, uint32_t dataPduBytes)
+{
+    if (!phy || eventWindow <= MicroSeconds(0))
+    {
+        return 2;
+    }
+
+    const Time txPrep = MicroSeconds(static_cast<uint64_t>(TX_PREP_TIME));
+    const Time tIfs = MicroSeconds(T_IFS);
+    const Time emptyAck = phy->GetTxDurationForBytes(BleMacHeader().GetSerializedSize());
+    const Time fullData = phy->GetTxDurationForBytes(dataPduBytes);
+    const Time exchange = txPrep + fullData + tIfs + txPrep + emptyAck + tIfs;
+    if (exchange <= MicroSeconds(0))
+    {
+        return 2;
+    }
+
+    uint32_t n = static_cast<uint32_t>(eventWindow.GetMicroSeconds() /
+                                       exchange.GetMicroSeconds());
+    return std::max(2u, n);
+}
+
+static uint32_t
 CountPeers(uint32_t nodeId)
 {
     Ptr<BleNetDevice> me = GetBleDevice(nodeId);
@@ -1340,6 +1522,26 @@ IsConnectedPeer(uint32_t nodeId, uint32_t peerId)
     }
     const auto peers = GetConnectedPeers(nodeId);
     return std::find(peers.begin(), peers.end(), peerId) != peers.end();
+}
+
+static uint32_t
+SelectInitialConnIntervalUnits()
+{
+    if (g_ciPolicy != "random")
+    {
+        return g_nbConnInterval;
+    }
+    uint32_t lo = (g_ciMinUnits > 0) ? g_ciMinUnits : g_nbConnInterval;
+    uint32_t hi = (g_ciMaxUnits > 0) ? g_ciMaxUnits : g_nbConnInterval;
+    if (lo > hi)
+    {
+        std::swap(lo, hi);
+    }
+    if (lo == hi)
+    {
+        return lo;
+    }
+    return g_ciPolicyRv->GetInteger(lo, hi);
 }
 
 static void
@@ -1482,12 +1684,14 @@ TryCreateDynamicLinks()
         g_nodeUsedSlots[j].insert(slottedOffset);
         g_linkSlotMap[{std::min(i, j), std::max(i, j)}] = slottedOffset;
 
+        uint32_t linkCiUnits = SelectInitialConnIntervalUnits();
+
         bbmI->CreateLinkScheduled(
             bbmJ,
             BleLinkManager::Role::MASTER_ROLE,
             true,
             slottedOffset,
-            g_nbConnInterval);
+            linkCiUnits);
 
         Mac16Address addrI =
             Mac16Address::ConvertFrom(g_bleDevices.Get(i)->GetAddress());
@@ -1516,7 +1720,7 @@ TryCreateDynamicLinks()
         // This guarantees slotStep > g_txWindowMs (asserted below) and gives
         // the required ≥ 1.25 ms guard gap mandated by the BLE Core Spec.
         {
-            const uint32_t ci_us       = g_nbConnInterval * 1250u;
+            const uint32_t ci_us       = linkCiUnits * 1250u;
             const uint32_t slotStep_us =
                 (ci_us / maxOffsetSlots / 1250u) * 1250u;
             NS_ASSERT_MSG(
@@ -1540,6 +1744,7 @@ TryCreateDynamicLinks()
             std::cout << "[t=" << Simulator::Now().GetSeconds() << "s] link-create"
                       << " N" << i << "<->N" << j
                       << " dist=" << cand.dist
+                      << " ci=" << (linkCiUnits * 1.25) << "ms"
                       << " slot=" << slottedOffset
                       << " peers(N" << i << ")=" << CountPeers(i)
                       << " peers(N" << j << ")=" << CountPeers(j)
@@ -2076,8 +2281,9 @@ BuildPath(uint32_t src, uint32_t dst)
 //   - Sub-event anchor offsets are computed once at setup so each hop's
 //     sub-event lands in a gap between the node's existing GATT slots.
 //   - If the radio is busy when the anchor fires (GATT CE in progress),
-//     the CIG retries every 200 µs until the CE ends, then fires — still
-//     within the same ISO_Interval.
+//     the CIG retries every 200 us inside the current ISO interval. If the
+//     interval expires first, that CIG event is missed rather than sliding
+//     into the next period.
 //
 // Called once after discoveryCompleted in HandleAodvRrep.
 
@@ -2124,6 +2330,17 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
     }
 
     Time isoInterval = MicroSeconds(g_nbConnInterval * 1250);
+    // Diagnostic lever (ported from biri-biri/test): tie the CIG ISO_Interval to
+    // the path CI (postRouteCi) so the pipeline fires every 7.5ms instead of
+    // every 250ms. This is the actual throughput lever — at 250ms the CIG fires
+    // 4x/s and multi-PDU only delivers ~2 PDUs/fire, capping throughput at
+    // ~13kbps regardless of the source. Gated by g_fastIso so the default
+    // 100%-PDR behavior is preserved unless explicitly enabled.
+    uint32_t ciUnitsCig = g_nbConnInterval;
+    if (g_fastIso && g_postRouteCiUnits > 0) {
+        ciUnitsCig  = g_postRouteCiUnits;
+        isoInterval = MicroSeconds(ciUnitsCig * 1250);
+    }
     // Each GATT slot occupies slotStep µs.  Place the CIS sub-event at the
     // midpoint of the largest gap (between last GATT slot and end of CI).
     // slotStep = floor(CI / maxPeers / 1250) * 1250
@@ -2134,6 +2351,19 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
     // Place CIS sub-event midway in the remaining idle gap.
     uint64_t subOffsetUs = lastGattEndUs
                          + (g_nbConnInterval * 1250ULL - lastGattEndUs) / 2;
+	    // Fast-ISO: path links are dedicated and the CI is small (7.5ms), so place
+	    // the sub-event at a small guard offset and spread hops across the CI.
+	    uint64_t ciUs        = ciUnitsCig * 1250ULL;
+	    uint64_t configuredWindowUs =
+	        std::max<uint64_t>(1, static_cast<uint64_t>(g_txWindowMs * 1000.0));
+	    uint64_t cisBudgetUs = (ciUs > 500) ? (ciUs / 2 - 250) : configuredWindowUs;
+	    uint64_t cisWindowUs = (g_fastIso && g_postRouteCiUnits > 0)
+	                               ? cisBudgetUs
+	                               : configuredWindowUs;
+	    if (g_fastIso && g_postRouteCiUnits > 0) {
+	        subOffsetUs = static_cast<uint64_t>(g_txWindowMs * 1000) + 250;
+	        if (subOffsetUs > ciUs / 2) subOffsetUs = 250;
+    }
     Time subOffset = MicroSeconds(subOffsetUs);
 
     std::cout << "[t=" << Simulator::Now().GetSeconds() << "s] CIS-UPGRADE"
@@ -2152,6 +2382,23 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
     // For a 3-hop path with txWindow=3ms this produces:
     //   hop 0 → 26.5ms,  hop 1 → 32.5ms (ISO 1, 2.5ms),  hop 2 → 38.5ms (ISO 1, 8.5ms)
     const Time hopSpacing = MicroSeconds(static_cast<uint64_t>(g_txWindowMs * 1000 * 2));
+
+    // Fast-ISO: spread hops evenly across the (small) ISO_Interval so the whole
+    // pipeline fits in one CI, clamped to cisWindow+guard to avoid overlap.
+    Time hopSpacingFast = hopSpacing;
+    if (g_fastIso && g_postRouteCiUnits > 0) {
+        uint64_t numHops      = (path.size() > 1) ? (path.size() - 1) : 1;
+        uint64_t hopSpacingUs = (numHops > 1) ? (ciUs / numHops) : ciUs;
+        uint64_t minSpacing   = cisWindowUs + 250;
+        if (hopSpacingUs < minSpacing) hopSpacingUs = minSpacing;
+        hopSpacingFast = MicroSeconds(hopSpacingUs);
+    }
+    std::cout << "[t=" << Simulator::Now().GetSeconds()
+              << "s] CIS-SCHED ISO_Interval=" << isoInterval.GetMicroSeconds()
+              << "us subOffset=" << subOffsetUs
+              << "us hopSpacing=" << hopSpacingFast.GetMicroSeconds()
+              << "us cisWindow=" << (g_fastIso ? cisWindowUs : 0) << "us"
+              << std::endl;
 
     for (size_t k = 0; k + 1 < path.size(); ++k) {
         uint32_t from = path[k];
@@ -2182,9 +2429,16 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
 
         // Anchor = now + subOffset + k*hopSpacing (pipeline stagger).
         // Subsequent fires are every isoInterval, managed entirely inside BleBBManager.
-        Time hopAnchorOffset = subOffset + hopSpacing * (int64_t)k;
+        Time hopAnchorOffset = subOffset + hopSpacingFast * (int64_t)k;
         Time anchorTime      = Simulator::Now() + hopAnchorOffset;
         masterBbm->StartCig(masterLm, slaveLm, anchorTime, isoInterval);
+
+        // Fast-ISO: shrink the per-CIS TX window to fit two sub-events (upstream
+        // + downstream) inside the small path CI.
+        if (g_fastIso && g_postRouteCiUnits > 0) {
+            masterLm->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
+            slaveLm->SetTransmitWindowSize(MicroSeconds(cisWindowUs));
+        }
 
         g_cisPath[hkey] = CisHop{masterLm, slaveLm, masterBbm, hopAnchorOffset};
     }
@@ -2242,6 +2496,106 @@ UpgradePathToCis(uint32_t src, uint32_t dst)
                   << "  (target=" << (g_nbConnInterval * 1.25 * g_cisBgCiMult)
                   << "ms, prime coprime w/ " << g_nbConnInterval << ")" << std::endl;
     }
+}
+
+// Activate superframe scheduling on all nodes in the given path.
+// Time-partitions the radio: maintenance window (non-path, 1 CE each)
+// then data window (path links at fast CI with pipeline stagger).
+static void
+ActivatePathSuperframe(const std::vector<uint32_t>& path)
+{
+    if (path.size() < 2) return;
+
+    // ── Superframe = ACL + background-priority ────────────────────────────────
+    // The path and background links are ordinary ACL connections firing on their
+    // own connection-event schedules (NOT a central cascade). The superframe's
+    // only job is connection-event priority: BACKGROUND links outrank PATH links.
+    // When a relay's bg CE and path CE collide on the single radio, the bg CE
+    // wins and the path CE yields (skips that interval) — exactly how MPSL /
+    // NimBLE / Zephyr resolve slot contention by priority. This is safe because
+    // path CI is tiny (≈7.5ms) so path CEs fire far more often than the rare,
+    // large-CI bg CEs: a path CE lost to a bg CE costs ≈1–2% of path CEs and the
+    // next one 7.5ms later carries the data, so the path never trips supervision
+    // timeout. Collision-freedom on the path becomes deterministic (bg always
+    // wins) rather than the probabilistic path-CI≪bg-CI ratio argument.
+    //
+    // Path-link CI is already driven to the highway value by the AODV CI-reduce
+    // (g_postRouteCiUnits); here we (a) raise background links on path nodes to a
+    // large coprime CI and (b) mark them higher CE priority than path links.
+    // Both link classes keep firing as normal ACL — nothing is superframe-managed.
+
+    constexpr uint8_t PATH_PRIO = 0;   // path links: default (lower) priority
+    constexpr uint8_t BG_PRIO   = 1;   // background links: higher priority (win)
+
+    // Background CI: large multiple of the original connection interval, not
+    // the fast path CI.  Using pathCI here makes background links fire every
+    // few milliseconds and overwhelms the path; the superframe model needs
+    // rare maintenance CEs plus fast path CEs.
+    const uint32_t pathCiUnits = (g_postRouteCiUnits > 0 ? g_postRouteCiUnits : 6u);
+    double mult = (g_cisBgCiMult > 1.0) ? g_cisBgCiMult : 8.0;
+    uint32_t rawBg     = (uint32_t)std::round(g_nbConnInterval * mult);
+    uint32_t targetBg  = std::max((uint32_t)(g_nbConnInterval + 2), rawBg);
+    uint32_t bgCiUnits = NearestCoprimePrime(targetBg, pathCiUnits);
+    Time bgCI = MicroSeconds(bgCiUnits * 1250);
+
+    // Build per-node adjacent path peers so we can tell path links from bg links.
+    std::map<uint32_t, std::vector<uint32_t>> pathPeers;
+    for (std::size_t i = 0; i + 1 < path.size(); ++i)
+    {
+        pathPeers[path[i]].push_back(path[i + 1]);
+        pathPeers[path[i + 1]].push_back(path[i]);
+    }
+
+    uint32_t nPathLinksTagged = 0, nBgLinksTagged = 0;
+    std::unordered_set<uint64_t> bgDone;   // dedup shared bg edges
+
+    for (auto& [nodeId, peers] : pathPeers)
+    {
+        std::set<uint32_t> pathPeerSet(peers.begin(), peers.end());
+
+        for (uint32_t peerId : GetConnectedPeers(nodeId))
+        {
+            Mac16Address addrPeer =
+                Mac16Address::ConvertFrom(g_bleDevices.Get(peerId)->GetAddress());
+            Mac16Address addrNode =
+                Mac16Address::ConvertFrom(g_bleDevices.Get(nodeId)->GetAddress());
+            Ptr<BleLinkManager> lmNode =
+                GetBleDevice(nodeId)->GetBBManager()->GetLinkManager(addrPeer);
+            Ptr<BleLinkManager> lmPeer =
+                GetBleDevice(peerId)->GetBBManager()->GetLinkManager(addrNode);
+            if (!lmNode || !lmPeer) continue;
+
+            if (pathPeerSet.count(peerId) != 0)
+            {
+                // Path link: keep at the highway CI (already reduced), low priority.
+                lmNode->SetCePriority(PATH_PRIO);
+                nPathLinksTagged++;
+            }
+            else
+            {
+                uint64_t linkKey =
+                    (static_cast<uint64_t>(std::min(nodeId, peerId)) << 32)
+                    | static_cast<uint64_t>(std::max(nodeId, peerId));
+                if (bgDone.count(linkKey)) continue;
+                bgDone.insert(linkKey);
+
+                // Background link on a path node: slow to coprime bg CI + raise
+                // priority so its CE wins any collision with a path CE.
+                lmNode->SetConnInterval(bgCI);
+                lmPeer->SetConnInterval(bgCI);
+                lmNode->SetCePriority(BG_PRIO);
+                lmPeer->SetCePriority(BG_PRIO);
+                nBgLinksTagged++;
+            }
+        }
+    }
+
+    std::cout << "[t=" << Simulator::Now().GetSeconds()
+              << "s] SUPERFRAME-ACTIVATE(ACL+bgPrio) hops=" << (path.size() - 1)
+              << " pathCi=" << (pathCiUnits * 1250) << "us"
+              << " bgCi=" << (bgCiUnits * 1250) << "us"
+              << " pathLinks=" << nPathLinksTagged
+              << " bgLinks=" << nBgLinksTagged << std::endl;
 }
 
 static void
@@ -2360,6 +2714,14 @@ HandleAodvRrep(uint32_t nodeId, Ptr<Packet> pkt)
         {
             // --biri-biri: upgrade path links to CIS before flushing pending data.
             if (g_biriBiri) UpgradePathToCis(nodeId, hdr.GetDst());
+
+            // --superframe: activate superframe scheduling on path nodes.
+            if (g_superframe)
+            {
+                std::vector<uint32_t> path = BuildPath(nodeId, hdr.GetDst());
+                if (path.size() >= 2)
+                    ActivatePathSuperframe(path);
+            }
 
             // Send highway-setup packet first.  Delay data flush by
             // (hopCount + 1) * CI so the highway packet reaches every relay
@@ -2504,11 +2866,7 @@ HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt)
                 uint64_t nowUs2 = Simulator::Now().GetMicroSeconds();
                 if (fs.srcTxUs > 0 && nowUs2 >= static_cast<uint64_t>(fs.srcTxUs)) {
                     uint64_t owdUs2 = nowUs2 - fs.srcTxUs;
-                    g_dstLatencySumUs += owdUs2;
-                    g_dstHopSum       += fs.hops;
-                    g_dstDeliveredCount++;
-                    if (g_firstDeliveryTimeUs == 0)
-                        g_firstDeliveryTimeUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
+                    RecordDstDelivery(owdUs2, fs.hops);
                     if (g_perPktDeliveryHook)
                         g_perPktDeliveryHook(nodeId, g_packetSize + g_gattOverhead, owdUs2);
                 }
@@ -2522,11 +2880,7 @@ HandleAodvData(uint32_t nodeId, Ptr<Packet> pkt)
         uint64_t srcTxUs = hdr.GetSrcTxUs();
         if (srcTxUs > 0 && nowUs >= srcTxUs) {
             uint64_t owdUs = nowUs - srcTxUs;
-            g_dstLatencySumUs += owdUs;
-            g_dstHopSum       += hdr.GetHops();
-            g_dstDeliveredCount++;
-            if (g_firstDeliveryTimeUs == 0)
-                g_firstDeliveryTimeUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
+            RecordDstDelivery(owdUs, hdr.GetHops());
             if (g_perPktDeliveryHook)
                 g_perPktDeliveryHook(nodeId, pkt->GetSize(), owdUs);
         }
@@ -3141,14 +3495,10 @@ HandleDsrData(uint32_t nodeId, Ptr<Packet> pkt)
             return;
         }
         g_nodeRecvCount[nodeId]++;
-        g_dstDeliveredCount++;
-        if (g_firstDeliveryTimeUs == 0)
-            g_firstDeliveryTimeUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
         uint64_t nowUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
         if (hdr.m_srcTxUs > 0 && nowUs >= hdr.m_srcTxUs) {
             uint64_t owdUs = nowUs - hdr.m_srcTxUs;
-            g_dstLatencySumUs += owdUs;
-            g_dstHopSum += hdr.m_pathLen - 1;
+            RecordDstDelivery(owdUs, hdr.m_pathLen - 1);
             if (g_perPktDeliveryHook)
                 g_perPktDeliveryHook(nodeId, pkt->GetSize(), owdUs);
         }
@@ -3317,6 +3667,7 @@ HandleReceive(Ptr<Socket> socket)
                 case PKT_DSR_RREQ:  HandleDsrRreq(nodeId, packet);  break;
                 case PKT_DSR_RREP:  HandleDsrRrep(nodeId, packet);  break;
                 case PKT_DSR_DATA:  HandleDsrData(nodeId, packet);  break;
+                case PKT_AODV_CI_REDUCE: HandleAodvCiReduce(nodeId, packet); break;
                 default: break;
             }
         }
@@ -3387,11 +3738,7 @@ HandleFloodReceive(uint32_t nodeId, Ptr<Packet> packet)
             if (srcTxUs > 0 && nowUs >= srcTxUs)
             {
                 uint64_t owdUs = nowUs - srcTxUs;
-                g_dstLatencySumUs += owdUs;
-                g_dstHopSum += hdr.GetHops();
-                g_dstDeliveredCount++;
-                if (g_firstDeliveryTimeUs == 0)
-                    g_firstDeliveryTimeUs = static_cast<uint64_t>(Simulator::Now().GetMicroSeconds());
+                RecordDstDelivery(owdUs, hdr.GetHops());
                 if (g_perPktDeliveryHook)
                     g_perPktDeliveryHook(nodeId, packet->GetSize(), owdUs);
             }
@@ -3430,7 +3777,7 @@ HandleFloodReceive(uint32_t nodeId, Ptr<Packet> packet)
 static void
 SourceTick()
 {
-    if (Simulator::Now().GetSeconds() >= g_simTime)
+    if (Simulator::Now().GetSeconds() >= g_simTime - g_sourceStopMargin)
     {
         return;
     }
@@ -3618,10 +3965,23 @@ main(int argc, char* argv[])
     bool enableAnim = true;
     bool debugBle = false;
     std::string debugLevel;
+    bool nNodesProvided = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        std::string arg(argv[i]);
+        if (arg == "--nNodes" || arg.rfind("--nNodes=", 0) == 0)
+        {
+            nNodesProvided = true;
+            break;
+        }
+    }
 
     CommandLine cmd(__FILE__);
-    cmd.AddValue("nNodes", "Number of BLE nodes", g_nNodes);
-    cmd.AddValue("simTime", "Simulation time (seconds)", g_simTime);
+	    cmd.AddValue("nNodes", "Number of BLE nodes", g_nNodes);
+	    cmd.AddValue("topology",
+	                 "Topology fixture: random (default) or chain2 (deterministic A->B->C)",
+	                 g_topology);
+	    cmd.AddValue("simTime", "Simulation time (seconds)", g_simTime);
     cmd.AddValue("packetSize", "Flood payload size", g_packetSize);
     cmd.AddValue("gattOverhead", "GATT/ATT/L2CAP overhead bytes per packet (default 7 = NUS)", g_gattOverhead);
     cmd.AddValue("area", "Square area side length in meters", g_areaSize);
@@ -3641,6 +4001,25 @@ main(int argc, char* argv[])
                  "Must satisfy: g_txWindowMs < connInterval_ms / maxOffsetSlots "
                  "to guarantee non-overlapping connection events.",
                  g_nbConnInterval);
+    cmd.AddValue("ciPolicy",
+                 "Initial background-link CI policy: static or random. Static uses "
+                 "--connInterval for every link. Random samples each initial link "
+                 "uniformly from [ciMin, ciMax] in 1.25 ms units.",
+                 g_ciPolicy);
+    cmd.AddValue("ciMin",
+                 "Minimum CI in 1.25 ms units for --ciPolicy=random; 0 uses --connInterval.",
+                 g_ciMinUnits);
+    cmd.AddValue("ciMax",
+                 "Maximum CI in 1.25 ms units for --ciPolicy=random; 0 uses --connInterval.",
+                 g_ciMaxUnits);
+    cmd.AddValue("srcIntervalMs",
+                 "Fixed-source packet interval in milliseconds when --saturate=false. "
+                 "The drain-matched backpressure source ignores this knob.",
+                 g_srcIntervalMs);
+    cmd.AddValue("sourceStopMargin",
+                 "Seconds before simTime at which application sources stop injecting. "
+                 "The remaining time lets in-flight packets drain before metrics are read.",
+                 g_sourceStopMargin);
     cmd.AddValue("RngRun",  "ns-3 RNG run number (change to get different random topology/mobility)", g_rngRun);
     cmd.AddValue("RngSeed", "ns-3 RNG seed (change together with RngRun for independent trials)",    g_rngSeed);
     cmd.AddValue("speedMin", "Min node speed m/s (0 = stationary, controls how far nodes drift from initial position)", g_speedMin);
@@ -3649,8 +4028,11 @@ main(int argc, char* argv[])
     cmd.AddValue("relayPause", "Pause time in seconds between relay random waypoints", g_relayPause);
     cmd.AddValue("relayStepMs", "Relay movement update period in milliseconds", g_relayStepMs);
     cmd.AddValue("relayWaypointMs", "Relay waypoint selection period in milliseconds", g_relayWaypointMs);
-    cmd.AddValue("noLoss",   "Disable BLE PHY bit-error model (ideal channel, no random bit errors)", g_noLoss);
-    cmd.AddValue("traceFlood", "Enable per-packet flood routing trace logs", g_traceFlood);
+	    cmd.AddValue("noLoss",   "Disable BLE PHY bit-error model (ideal channel, no random bit errors)", g_noLoss);
+	    cmd.AddValue("phyMode",
+	                 "BLE PHY mode: 1M, 2M, CodedS8, or CodedS2 (default 2M)",
+	                 g_phyModeArg);
+	    cmd.AddValue("traceFlood", "Enable per-packet flood routing trace logs", g_traceFlood);
     cmd.AddValue("routing",
                  "Application-layer routing protocol: 0=Flood (default), 1=AODV, 2=AOMDV",
                  g_routingModeArg);
@@ -3675,6 +4057,16 @@ main(int argc, char* argv[])
                  "(~15 ms) to ~4 ms with no change to CI or PDR. "
                  "No effect on FLOOD.",
                  g_biriBiri);
+    cmd.AddValue("superframe",
+                 "Enable superframe scheduling on the discovered route path. "
+                 "Partitions radio time into a maintenance window (non-path "
+                 "links, 1 CE each) then a data window (path links at fast CI "
+                 "with pipeline stagger). Mutually exclusive with --biri-biri.",
+                 g_superframe);
+    cmd.AddValue("sfPeriod",
+                 "Superframe period in 1.25ms units; maintenance window + path "
+                 "data window. Default 160 (=200ms).",
+                 g_sfPeriodUnits);
     cmd.AddValue("cis-bg-mult",
                  "CI multiplier for background GATT links of nodes on the CIS "
                  "path (requires --biri-biri=true).  E.g. 2 doubles those "
@@ -3688,8 +4080,97 @@ main(int argc, char* argv[])
                  "are already relaying this many distinct (src,dst) streams, "
                  "forcing traffic onto disjoint paths (Biribiri CA-AOMDV, Suite 3).",
                  g_clmMax);
-    cmd.Parse(argc, argv);
-    g_debugVerbose = (debugLevel == "verbose");
+    cmd.AddValue("postRouteCi",
+                 "Reduced CI (in 1.25ms units) applied to AODV path links after "
+                 "route discovery.  0 = disabled (path links keep the global connInterval).",
+                 g_postRouteCiUnits);
+	    cmd.AddValue("saturate",
+	                 "Enable drain-driven watermark backpressure source: keeps the "
+	                 "next-hop BLE link queue primed to a small fixed watermark so the "
+	                 "CIG pipeline stays saturated (replaces the fixed 100ms SourceTick).",
+	                 g_saturate);
+	    cmd.AddValue("bpWatermark",
+	                 "Backpressure source watermark in LL fragments; 0 estimates from "
+	                 "the configured TX window and PHY, minimum 2.",
+	                 g_bpWatermark);
+    cmd.AddValue("fastIso",
+                 "Tie the CIG ISO_Interval to postRouteCi (e.g. 7.5ms) instead "
+                 "of the 250ms connInterval. Dominant throughput lever; requires "
+                 "--biri-biri=true and postRouteCi>0.",
+                 g_fastIso);
+	    cmd.Parse(argc, argv);
+	    g_debugVerbose = (debugLevel == "verbose");
+    if (g_srcIntervalMs == 0)
+    {
+        std::cerr << "ERROR: --srcIntervalMs must be >= 1" << std::endl;
+        return 1;
+    }
+    if (g_sourceStopMargin < 0.0 || g_sourceStopMargin >= g_simTime)
+    {
+        std::cerr << "ERROR: --sourceStopMargin must satisfy 0 <= margin < simTime"
+                  << std::endl;
+        return 1;
+    }
+    if (g_ciPolicy != "static" && g_ciPolicy != "random")
+    {
+        std::cerr << "ERROR: --ciPolicy must be static or random" << std::endl;
+        return 1;
+    }
+    if (g_ciPolicy == "random")
+    {
+        if (g_ciMinUnits == 0)
+        {
+            g_ciMinUnits = g_nbConnInterval;
+        }
+        if (g_ciMaxUnits == 0)
+        {
+            g_ciMaxUnits = g_nbConnInterval;
+        }
+        if (g_ciMinUnits < 6 || g_ciMaxUnits > 3200)
+        {
+            std::cerr << "ERROR: --ciMin/--ciMax must stay within BLE's 6..3200 CI-unit range"
+                      << std::endl;
+            return 1;
+        }
+    }
+    g_sourceInterval = MilliSeconds(g_srcIntervalMs);
+
+    if (!ParsePhyMode(g_phyModeArg, g_selectedPhyMode))
+	    {
+	        std::cerr << "ERROR: --phyMode must be one of 1M, 2M, CodedS8, CodedS2"
+	                  << std::endl;
+	        return 1;
+	    }
+	    if (g_topology != "random" && g_topology != "chain2")
+	    {
+	        std::cerr << "ERROR: --topology must be random or chain2" << std::endl;
+	        return 1;
+	    }
+		    if (g_topology == "chain2")
+		    {
+		        if (g_nNodes != 3)
+		        {
+		            if (nNodesProvided)
+		            {
+		                std::cerr << "ERROR: --topology=chain2 requires --nNodes=3" << std::endl;
+		                return 1;
+		            }
+		            g_nNodes = 3;
+		        }
+		        g_srcNode = 0;
+	        g_dstNode = 2;
+	        g_maxPeers = std::max(g_maxPeers, 2u);
+	        g_relayMove = false;
+	    }
+
+	    // --superframe and --biri-biri are mutually exclusive scheduling schemes
+    // on the route path; refuse to run both at once.
+    if (g_superframe && g_biriBiri)
+    {
+        std::cerr << "ERROR: --superframe and --biri-biri are mutually exclusive."
+                  << std::endl;
+        return 1;
+    }
 
     if (g_relayStepMs <= 0.0)
     {
@@ -3698,6 +4179,104 @@ main(int argc, char* argv[])
     if (g_relayWaypointMs <= 0.0)
     {
         g_relayWaypointMs = 1000.0;
+    }
+
+    // Set up CI-reduce callback: Nordic-realistic non-preemptive interleaved
+    // scheduling.  Path links get staggered CE offsets within the path CI period
+    // (CENTRAL_ACL_EVENT_SPACING model).  Uses absolute time anchoring so that
+    // all path links on a relay fire at correctly separated absolute times
+    // regardless of when each CI-REDUCE packet arrives.
+    if (g_postRouteCiUnits > 0) {
+        g_onCiReduce = [](uint32_t nodeId, uint32_t prevHop, uint32_t newCiUnits) {
+            Ptr<BleNetDevice> me = GetBleDevice(nodeId);
+            Ptr<BleNetDevice> peer = GetBleDevice(prevHop);
+            if (!me || !peer) return;
+            Mac16Address addrPeer = Mac16Address::ConvertFrom(peer->GetAddress());
+            Mac16Address addrMe   = Mac16Address::ConvertFrom(me->GetAddress());
+            Ptr<BleLinkManager> lmMe   = me->GetBBManager()->GetLinkManager(addrPeer);
+            Ptr<BleLinkManager> lmPeer = peer->GetBBManager()->GetLinkManager(addrMe);
+            if (!lmMe || !lmPeer) return;
+
+            Time newCI = MicroSeconds(newCiUnits * 1250);
+
+            // Determine slot index: MAX of both endpoints' path-link counts.
+            uint32_t linkIdxMe   = g_nodePathLinkCount[nodeId];
+            uint32_t linkIdxPeer = g_nodePathLinkCount[prevHop];
+            uint32_t linkIdx     = std::max(linkIdxMe, linkIdxPeer);
+            g_nodePathLinkCount[nodeId]  = linkIdx + 1;
+            g_nodePathLinkCount[prevHop] = linkIdx + 1;
+
+            double slotStepMs = g_txWindowMs + T_IFS_MS;
+            uint64_t slotStepUs = static_cast<uint64_t>(slotStepMs * 1000.0);
+            uint64_t nowUs = Simulator::Now().GetMicroSeconds();
+
+            // Compute absolute anchor time for this path link.  All path links
+            // on a node share a common base anchor; subsequent links offset from
+            // it by linkIdx * slotStep.  This ensures correct phase separation
+            // even when CI-REDUCE packets arrive at different simulator times.
+            uint64_t anchorUs;
+            if (linkIdx == 0) {
+                // First path link on BOTH endpoints: anchor at now + 1250us.
+                anchorUs = nowUs + 1250;
+                g_nodePathAnchorUs[nodeId]  = anchorUs;
+                g_nodePathAnchorUs[prevHop] = anchorUs;
+            } else {
+                // Subsequent path link: anchor relative to the first link's base.
+                // Use the MAX anchor from both nodes (in case one was set earlier).
+                uint64_t baseMe   = g_nodePathAnchorUs[nodeId];
+                uint64_t basePeer = g_nodePathAnchorUs[prevHop];
+                uint64_t base     = std::max(baseMe, basePeer);
+                if (base == 0) base = nowUs + 1250; // fallback
+                anchorUs = base + linkIdx * slotStepUs;
+                // Update both nodes' anchors to this new base if not already set
+                if (g_nodePathAnchorUs[nodeId] == 0)
+                    g_nodePathAnchorUs[nodeId] = base;
+                if (g_nodePathAnchorUs[prevHop] == 0)
+                    g_nodePathAnchorUs[prevHop] = base;
+            }
+
+            // Apply CI change and reschedule at exact absolute anchor time.
+            // Both LMs get the same CI and anchor -> perfectly synchronized.
+            // If anchor is in the past, advance to the next valid fire time
+            // (preserving the phase relative to the base anchor).
+            lmMe->UpdateSingleConnIntervalWithOffset(newCI, MicroSeconds(0));
+            lmPeer->UpdateSingleConnIntervalWithOffset(newCI, MicroSeconds(0));
+            uint64_t ciUsVal = newCiUnits * 1250ULL;
+            if (anchorUs <= nowUs) {
+                uint64_t elapsed = nowUs - anchorUs;
+                uint64_t periods = elapsed / ciUsVal + 1;
+                anchorUs += periods * ciUsVal;
+            }
+            Time anchorTime = MicroSeconds(anchorUs);
+            lmMe->RescheduleAbsolute(anchorTime);
+            lmPeer->RescheduleAbsolute(anchorTime);
+
+            // Reset ARQ sequence state on BOTH endpoints together so the link
+            // restarts the SN/NESN handshake in lockstep after the re-anchor.
+            // Without this, keepalive/data exchanged before the re-anchor leaves
+            // the two endpoints' SN counters mismatched: every subsequent poll
+            // looks like a duplicate (ManageSequenceNumberRX==false), so a slave
+            // never accepts its master's poll and its queued forward data is
+            // never sent — the slave→master path hop silently stalls.
+            lmMe->ResetArqState();
+            lmPeer->ResetArqState();
+
+            // Enable non-preemptive mode (Nordic same-priority model).
+            me->GetBBManager()->SetNonPreemptive(true);
+            peer->GetBBManager()->SetNonPreemptive(true);
+
+            if (g_debugVerbose) {
+                std::cout << "[t=" << Simulator::Now().GetSeconds()
+                          << "s] CI-REDUCE node=" << nodeId
+                          << " prevHop=" << prevHop
+                          << " pathCI=" << (newCiUnits * 1.25) << "ms"
+                          << " linkIdx=" << linkIdx
+                          << " anchor=" << anchorUs << "us"
+                          << " slotStep=" << slotStepUs << "us"
+                          << " (non-preemptive interleaved)"
+                          << std::endl;
+            }
+        };
     }
 
     // Seed the global RNG BEFORE any random variables are instantiated so
@@ -3774,6 +4353,8 @@ main(int argc, char* argv[])
     g_nodeTxWinSkip.assign(g_nNodes, 0);
     // Per-node slot tracking (Fix A-2)
     g_nodeUsedSlots.assign(g_nNodes, std::set<uint32_t>{});
+    g_nodePathLinkCount.assign(g_nNodes, 0);
+    g_nodePathAnchorUs.assign(g_nNodes, 0);
 
     // ---- Routing mode initialisation ----------------------------------------
     if (g_routingModeArg > 2)
@@ -3841,19 +4422,42 @@ main(int argc, char* argv[])
         mobileMobility.SetMobilityModel("ns3::ConstantPositionMobilityModel");
     }
     mobileMobility.Install(mobileNodes);
-    for (uint32_t k = 0; k < mobileNodes.GetN(); ++k)
+	    for (uint32_t k = 0; k < mobileNodes.GetN(); ++k)
+	    {
+	        Ptr<Node> node = mobileNodes.Get(k);
+	        node->GetObject<MobilityModel>()->SetPosition(pos->GetNext());
+	    }
+	    if (g_topology == "chain2")
+	    {
+	        const double hop = std::max(1.0, g_linkRange * 0.60);
+	        const double y = std::max(1.0, std::min(g_areaSize * 0.5, g_linkRange));
+	        g_nodes.Get(0)->GetObject<MobilityModel>()->SetPosition(Vector(1.0, y, 0.0));
+	        g_nodes.Get(1)->GetObject<MobilityModel>()->SetPosition(Vector(1.0 + hop, y, 0.0));
+	        g_nodes.Get(2)->GetObject<MobilityModel>()->SetPosition(Vector(1.0 + 2.0 * hop, y, 0.0));
+	    }
+    if (g_ciPolicy == "random")
     {
-        Ptr<Node> node = mobileNodes.Get(k);
-        node->GetObject<MobilityModel>()->SetPosition(pos->GetNext());
+        // Create after topology placement so randomized-CI baselines do not
+        // perturb the topology stream used by static-CI runs.
+        g_ciPolicyRv = CreateObject<UniformRandomVariable>();
     }
-    InitRelayWaypointMotion();
+	    InitRelayWaypointMotion();
 
-    if (g_noLoss)
-    {
-        Config::SetDefault("ns3::BlePhy::EnableErrorModel", BooleanValue(false));
-    }
-    BleHelper bleHelper;
-    g_bleDevices = bleHelper.Install(g_nodes);
+	    if (g_noLoss)
+	    {
+	        Config::SetDefault("ns3::BlePhy::EnableErrorModel", BooleanValue(false));
+	    }
+	    Config::SetDefault("ns3::BlePhy::PhyMode", EnumValue(g_selectedPhyMode));
+	    BleHelper bleHelper;
+	    g_bleDevices = bleHelper.Install(g_nodes);
+	    for (uint32_t i = 0; i < g_nNodes; ++i)
+	    {
+	        Ptr<BleNetDevice> dev = GetBleDevice(i);
+	        if (dev && dev->GetPhy())
+	        {
+	            dev->GetPhy()->SetPhyMode(g_selectedPhyMode);
+	        }
+	    }
 
     PacketSocketHelper packetSocket;
     packetSocket.Install(g_nodes);
@@ -3920,14 +4524,21 @@ main(int argc, char* argv[])
     //      " ms) delaying their first connection event.
     //   3. ARQ is now retransmission-capable: in-flight packets are kept until
     //      ACK/NACK decision, so missing ACK no longer causes immediate
-    //      silent data loss.
-    //   Remaining freezes are therefore mainly topology / scheduling effects.
-    uint32_t headerSize = FloodHeader().GetSerializedSize();
+	    //      silent data loss.
+	    //   Remaining freezes are therefore mainly topology / scheduling effects.
+		    uint32_t headerSize = GetDataRoutingHeaderSize();
+		    uint32_t bleMacHeaderSize = BleMacHeader().GetSerializedSize();
+		    uint32_t controllerPduBytes = GetControllerDataPduBytes();
+		    double bleBitrateMbps = PhyBitrateMbps(g_selectedPhyMode);
+		    uint64_t txTimeApproxUs = GetBleDevice(0)->GetPhy()
+		        ->GetTxDurationForBytes(controllerPduBytes)
+		        .GetMicroSeconds();
 
-    std::cout << "[config] simTime=" << g_simTime
-              << " routing=" << (g_routingMode == RoutingMode::FLOOD ? "Flood" :
-                                 g_routingMode == RoutingMode::AODV  ? "AODV"  :
-                                 g_routingMode == RoutingMode::AOMDV ? "AOMDV" : "DSR")
+	    std::cout << "[config] simTime=" << g_simTime
+	              << " topology=" << g_topology
+	              << " routing=" << (g_routingMode == RoutingMode::FLOOD ? "Flood" :
+	                                 g_routingMode == RoutingMode::AODV  ? "AODV"  :
+	                                 g_routingMode == RoutingMode::AOMDV ? "AOMDV" : "DSR")
               << " RngSeed=" << g_rngSeed
               << " RngRun=" << g_rngRun
               << " speedMin=" << g_speedMin
@@ -3944,15 +4555,18 @@ main(int argc, char* argv[])
               << " dstRelay=" << (g_dstRelay ? 1 : 0)
               << " connInterval_ms=" << g_nbConnInterval * 1.25
               << " srcInterval_ms=" << g_sourceInterval.GetMilliSeconds()
-              << " packetSize=" << g_packetSize
-              << " headerSize=" << headerSize
-              << " totalPktSz=" << (g_packetSize + headerSize)
-              << " ble_bitrate_Mbps=4"
-              << " tx_time_us_approx="
-              << ((g_packetSize + headerSize + 9 - 1) * 8 / 4)
-              << " txWindow_ms=" << g_txWindowMs
-              << " dataStartTime_s=" << g_dataStartTime
-              << " BLE_MTU=255"
+              << " sourceStopMargin_s=" << g_sourceStopMargin
+			              << " packetSize=" << g_packetSize
+		              << " gattOverhead=" << g_gattOverhead
+		              << " headerSize=" << headerSize
+		              << " bleMacHeaderSize=" << bleMacHeaderSize
+		              << " totalPktSz=" << controllerPduBytes
+	              << " phyMode=" << PhyModeName(g_selectedPhyMode)
+	              << " ble_bitrate_Mbps=" << bleBitrateMbps
+	              << " tx_time_us_approx=" << txTimeApproxUs
+	              << " txWindow_ms=" << g_txWindowMs
+	              << " dataStartTime_s=" << g_dataStartTime
+	              << " BLE_MTU=255"
               << std::endl;
     uint32_t mtuCap = 543; // default; real suites set via Config::SetDefault
     if (g_packetSize + headerSize > mtuCap)
@@ -3985,7 +4599,71 @@ main(int argc, char* argv[])
             }
         });
     }
-    Simulator::Schedule(Seconds(g_dataStartTime), &SourceTick);
+	    if (g_saturate && g_routingMode != RoutingMode::FLOOD)
+	    {
+        // Drain-driven watermark source. ciUnits sets the slow safety-poll
+        // period (tie to the path CI when a highway CI is configured, else the
+        // global connInterval) used to re-prime a fully-idle queue; steady-state
+	        // refill is carried by the LM TX-complete hook on ACKed local drain. This does
+        // NOT change the CIG isoInterval — the throughput gain comes from keeping
+        // the relay pipeline primed so the already-present multi-PDU-per-CE
+        // forwarding can deliver many packets per connection event.
+	        g_bpSource.pktSize  = g_packetSize;
+	        g_bpSource.overhead = g_gattOverhead;
+	        g_bpSource.ciUnits  = (g_postRouteCiUnits > 0) ? g_postRouteCiUnits
+	                                                       : g_nbConnInterval;
+	        {
+	            uint64_t windowUs =
+	                std::max<uint64_t>(1, static_cast<uint64_t>(g_txWindowMs * 1000.0));
+	            if (g_fastIso && g_postRouteCiUnits > 0)
+	            {
+	                uint64_t ciUs = g_postRouteCiUnits * 1250ULL;
+	                windowUs = (ciUs > 500) ? (ciUs / 2 - 250) : windowUs;
+	            }
+		            uint32_t autoWatermark = EstimateBackpressureWatermark(
+		                GetBleDevice(g_srcNode)->GetPhy(),
+		                MicroSeconds(windowUs),
+		                GetControllerDataPduBytes());
+	            g_bpSource.watermarkFrags =
+	                (g_bpWatermark == 0) ? autoWatermark : g_bpWatermark;
+	            std::cout << "[config] bpWatermark=" << g_bpSource.watermarkFrags
+	                      << " auto=" << autoWatermark
+	                      << " eventWindow_us=" << windowUs
+	                      << std::endl;
+	        }
+		        g_bpSource.simTime  = g_simTime;
+	        g_bpSource.stopMargin = g_sourceStopMargin;
+        g_bpSource.getNextHop = []() -> uint32_t {
+            if (g_routingMode == RoutingMode::AOMDV) {
+                if (g_srcNode < g_aomdvTable.size() &&
+                    g_aomdvTable[g_srcNode].count(g_dstNode) &&
+                    !g_aomdvTable[g_srcNode][g_dstNode].empty())
+                    return g_aomdvTable[g_srcNode][g_dstNode][0].nextHop;
+            } else {
+                if (g_srcNode < g_aodvTable.size() &&
+                    g_aodvTable[g_srcNode].count(g_dstNode) &&
+                    g_aodvTable[g_srcNode][g_dstNode].valid)
+                    return g_aodvTable[g_srcNode][g_dstNode].nextHop;
+            }
+            return UINT32_MAX;
+        };
+        g_bpSource.getLinkManager = [](uint32_t nh) -> Ptr<BleLinkManager> {
+            Mac16Address nhAddr =
+                Mac16Address::ConvertFrom(g_bleDevices.Get(nh)->GetAddress());
+            return GetBleDevice(g_srcNode)->GetBBManager()->GetLinkManager(nhAddr);
+        };
+        g_bpSource.sendPacket = [](uint32_t seq, Ptr<Packet> pkt, uint32_t srcTxUs) {
+            g_sduSentCount++;
+            g_sourceSeq = seq + 1;
+            SendSdu(g_srcNode, g_dstNode, seq, pkt, srcTxUs);
+        };
+        Simulator::Schedule(Seconds(g_dataStartTime),
+                            []() { g_bpSource.Start(); });
+    }
+    else
+    {
+        Simulator::Schedule(Seconds(g_dataStartTime), &SourceTick);
+    }
     Simulator::Schedule(Seconds(1.0), &PrintConnectionStats);
     Simulator::Schedule(Seconds(1.0), &PrintFloodStats);
     Simulator::Schedule(Seconds(1.0), &PrintBleStats);
@@ -4036,20 +4714,27 @@ main(int argc, char* argv[])
 
     PrintRouteSnapshotToDst();
 
-    // Payload / bitrate sanity check (verbose only)
-    if (g_debugVerbose) {
-        double txTimeUs = (g_packetSize + 13.0 + 9.0 - 1.0) * 8.0 / 4.0; // us
-        double connIntervalUs = g_nbConnInterval * 1250.0;
-        double txWindowUs = 5000.0;
-        std::cout << "Payload/bitrate check:"
-                  << " payload=" << g_packetSize << "B"
-                  << " + FloodHdr=13B + BLE-MAC-hdr~9B = "
-                  << (g_packetSize + 13 + 9) << "B total"
-                  << " | tx_time=" << txTimeUs << "us"
-                  << " | connInterval=" << connIntervalUs << "us"
-                  << " | txWindow=" << txWindowUs << "us"
+	    // Payload / bitrate sanity check (verbose only)
+	    if (g_debugVerbose) {
+	        uint32_t routingHeaderSize = GetDataRoutingHeaderSize();
+	        uint32_t controllerPduBytes = GetControllerDataPduBytes();
+	        double txTimeUs = GetBleDevice(0)->GetPhy()
+	            ->GetTxDurationForBytes(controllerPduBytes)
+	            .GetMicroSeconds();
+	        double connIntervalUs = g_nbConnInterval * 1250.0;
+	        double txWindowUs = g_txWindowMs * 1000.0;
+	        std::cout << "Payload/bitrate check:"
+	                  << " payload=" << g_packetSize << "B"
+	                  << " + gattOverhead=" << g_gattOverhead << "B"
+	                  << " + routingHdr=" << routingHeaderSize << "B"
+	                  << " + bleMacHdr=" << BleMacHeader().GetSerializedSize() << "B"
+	                  << " = " << controllerPduBytes << "B controller PDU"
+	                  << " | phy=" << PhyModeName(g_selectedPhyMode)
+	                  << " | tx_time=" << txTimeUs << "us"
+	                  << " | connInterval=" << connIntervalUs << "us"
+	                  << " | txWindow=" << txWindowUs << "us"
                   << " | fits_in_window=" << (txTimeUs < txWindowUs ? "YES" : "NO")
-                  << " | MTU=255B cap=" << (g_packetSize + 13 <= 255 ? "OK" : "EXCEEDED")
+                  << " | MTU=255B cap=" << (controllerPduBytes <= 255 ? "OK" : "EXCEEDED")
                   << std::endl;
     }
 
@@ -4072,6 +4757,10 @@ main(int argc, char* argv[])
         // Path metrics (computed from delivered packets)
         double avgHops      = 0.0;
         double avgOwdMs     = 0.0;
+        double medianOwdMs  = 0.0;
+        double p95OwdMs     = 0.0;
+        double p99OwdMs     = 0.0;
+        double maxOwdMs     = 0.0;
         double avgHopDelayMs = 0.0;
         double minHopDelayMs = 0.0;
         double estConnWaitMs = 0.0;
@@ -4081,6 +4770,14 @@ main(int argc, char* argv[])
                        static_cast<double>(g_dstDeliveredCount);
             avgOwdMs = static_cast<double>(g_dstLatencySumUs) /
                        static_cast<double>(g_dstDeliveredCount) / 1000.0;
+            if (!g_dstOwdSamplesUs.empty()) {
+                std::vector<uint64_t> sortedOwd = g_dstOwdSamplesUs;
+                std::sort(sortedOwd.begin(), sortedOwd.end());
+                medianOwdMs = PercentileMs(sortedOwd, 0.50);
+                p95OwdMs    = PercentileMs(sortedOwd, 0.95);
+                p99OwdMs    = PercentileMs(sortedOwd, 0.99);
+                maxOwdMs    = static_cast<double>(sortedOwd.back()) / 1000.0;
+            }
             if (g_hopDelayCount > 0) {
                 avgHopDelayMs = static_cast<double>(g_hopDelaySumUs) /
                                 static_cast<double>(g_hopDelayCount) / 1000.0;
@@ -4102,6 +4799,14 @@ main(int argc, char* argv[])
         if (g_dstDeliveredCount > 0) {
             std::cout << "  Avg OWD       : " << std::fixed << std::setprecision(1)
                       << avgOwdMs << " ms" << std::endl;
+            std::cout << "  OWD tail      : median=" << std::fixed << std::setprecision(1)
+                      << medianOwdMs << " ms"
+                      << " p95=" << p95OwdMs << " ms"
+                      << " p99=" << p99OwdMs << " ms"
+                      << " max=" << maxOwdMs << " ms" << std::endl;
+            std::cout << "  OWD deadlines : le100=" << g_dstOwdLe100Ms
+                      << " le150=" << g_dstOwdLe150Ms
+                      << " le300=" << g_dstOwdLe300Ms << std::endl;
             std::cout << "  Avg hops      : " << std::fixed << std::setprecision(1)
                       << avgHops << std::endl;
             std::cout << "  OWD breakdown : service=" << std::setprecision(1)
@@ -4118,16 +4823,20 @@ main(int argc, char* argv[])
         if (g_biriBiri) {
             uint32_t cigActive    = 0;
             uint32_t cigBusyMiss  = 0;
+            uint32_t cigExpiredMiss = 0;
             for (auto& kv : g_cisPath) {
                 if (kv.second.cigBbm && kv.second.cigBbm->HasCig()) {
                     cigActive++;
                     cigBusyMiss += kv.second.cigBbm->GetCigBusyMissCount();
+                    cigExpiredMiss += kv.second.cigBbm->GetCigExpiredMissCount();
                 }
             }
             std::cout << "  CIS path hops : " << g_cisPath.size() << std::endl;
             std::cout << "  CIG active    : " << cigActive << " hops" << std::endl;
             std::cout << "  CIG busy-miss : " << cigBusyMiss
                       << " events (radio busy at ISO anchor)" << std::endl;
+            std::cout << "  CIG expired   : " << cigExpiredMiss
+                      << " events (busy until ISO interval expired)" << std::endl;
             if (g_cisBgCiMult > 0.0)
                 std::cout << "  CIS bg-slowed : " << g_cisSlowedLinks.size()
                           << " links  CI=" << g_cisBgPrimeSlots
@@ -4135,6 +4844,20 @@ main(int argc, char* argv[])
                           << (g_cisBgPrimeSlots * 1.25) << " ms)"
                           << "  target was " << (g_nbConnInterval * 1.25 * g_cisBgCiMult)
                           << " ms" << std::endl;
+        }
+        if (g_superframe) {
+            uint32_t sfPathCe = 0, sfPathSkip = 0, sfMaintCe = 0;
+            for (uint32_t i = 0; i < g_nNodes; ++i) {
+                auto bbm = GetBleDevice(i)->GetBBManager();
+                if (bbm->HasSuperframe()) {
+                    sfPathCe   += bbm->GetSfPathCeCount();
+                    sfPathSkip += bbm->GetSfPathSkipCount();
+                    sfMaintCe  += bbm->GetSfMaintCeCount();
+                }
+            }
+            std::cout << "  SF path-CEs   : " << sfPathCe << std::endl;
+            std::cout << "  SF path-skips : " << sfPathSkip << std::endl;
+            std::cout << "  SF maint-CEs  : " << sfMaintCe << std::endl;
         }
         std::cout << "==================" << std::endl;
     }

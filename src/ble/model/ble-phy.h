@@ -34,6 +34,7 @@
 #include "ble-spectrum-signal-parameters.h"
 #include <ns3/event-id.h>
 #include <ns3/random-variable-stream.h>
+#include <cstddef>
 namespace ns3 {
 
 const int NB_BANDS = 40;
@@ -203,12 +204,13 @@ public:
   void SetPower (double power);
   void SetBandwidth (uint32_t bandwidth);
 
-  void SetPhyMode (PhyMode mode);
-  PhyMode GetPhyMode () const;
-  double GetBitrate () const;
+	  void SetPhyMode (PhyMode mode);
+	  PhyMode GetPhyMode () const;
+	  double GetBitrate () const;
+	  Time GetTxDurationForBytes (size_t payloadBytes) const;
 
 
-  BlePhy::State GetState ();
+	  BlePhy::State GetState ();
   void ChangeState (BlePhy::State state);
 
   // TX states

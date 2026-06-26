@@ -450,6 +450,7 @@ BleDiagEnabled ()
             // with peer values, making both ManageSequenceNumber* comparisons
             // meaningless (comparing two peer values against each other).
             lm->SetReceivedPeerFields(bmh.GetSN(), bmh.GetNESN());
+            lm->NotifyTxCompleteIfAcked();
             bool receivedNew = lm->ManageSequenceNumberRX();
             if (receivedNew)
             {
@@ -509,4 +510,3 @@ BleDiagEnabled ()
       }
     }
 }
-

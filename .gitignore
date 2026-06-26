@@ -50,3 +50,22 @@ vcpkg/
 
 # Ignore local cache used by e.g. clangd
 .cache/
+
+# Generated experiment result/data directories (preserved in the reviewer
+# artifact package, not in source history). Tracked claim_* scripts/outputs and
+# the new plots/run_*.py runners ARE committed.
+/data/
+/results/
+plots/aggressive_flood_baseline_*/
+plots/assumption_stress_*/
+plots/external_neighbor_*/
+plots/fair_baselines_*/
+plots/flood_baseline/
+plots/mechanism_ablation/
+plots/path_ci_tradeoff*/
+plots/phy_loss_sensitivity*/
+plots/priority_scheduler_stress_*/
+plots/reviewer_quick_*/
+plots/source_model_matrix_*/
+plots/source_model_replication_*/
+plots/two_hop_hw_calibration_*/
