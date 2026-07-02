@@ -155,6 +155,14 @@ namespace ns3 {
       void HandlePacket ();
 
       /*
+       * Connectionless broadcast (Bluetooth Mesh advertising bearer): transmit a
+       * FF:FF PDU immediately on the PHY with no ACL link / connection event. If the
+       * PHY is busy (half-duplex), retry after a short backoff, dropping after
+       * retriesLeft reaches 0. Only the mesh baseline sends FF:FF data.
+       */
+      void BroadcastViaPhy (Ptr<Packet> packet, uint32_t retriesLeft = 8);
+
+      /*
        * The link manager that has control over the phy device at the moment
        * this is necessary so we could reply using the right parameters / 
        * window etc.

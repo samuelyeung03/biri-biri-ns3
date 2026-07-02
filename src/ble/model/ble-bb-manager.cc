@@ -26,6 +26,7 @@
 #include <ns3/ble-link-controller.h>
 #include <ns3/ble-link.h>
 #include <ns3/ble-mac-header.h>
+#include <ns3/ble-latency-tag.h>
 #include <ns3/simulator.h>
 #include <ns3/drop-tail-queue.h>
 #include <ns3/queue-item.h>
@@ -814,6 +815,29 @@ BleDiagEnabled ()
     }
 
    void
+     BleBBManager::BroadcastViaPhy (Ptr<Packet> packet, uint32_t retriesLeft)
+     {
+       NS_LOG_FUNCTION (this << retriesLeft);
+       BlePhy::State st = this->GetPhy ()->GetState ();
+       if (st == BlePhy::State::IDLE || st == BlePhy::State::TX)
+         {
+           // PrepareTX moves the PHY to TX and self-schedules StartTx (which
+           // self-schedules EndTx -> IDLE). One broadcast, heard by every in-range
+           // PHY through the shared spectrum channel + capture model.
+           this->GetPhy ()->PrepareTX (packet);
+           return;
+         }
+       // PHY busy (RX_BUSY / TX_BUSY): half-duplex. Back off and retry; drop when
+       // retries are exhausted (models a missed advertising opportunity).
+       if (retriesLeft == 0)
+         {
+           return;
+         }
+       Simulator::Schedule (MicroSeconds (500),
+           &BleBBManager::BroadcastViaPhy, this, packet, retriesLeft - 1);
+     }
+
+   void
      BleBBManager::HandlePacket()
      {
        NS_LOG_FUNCTION (this);
@@ -823,6 +847,14 @@ BleDiagEnabled ()
          Ptr<QueueItem> item = this->GetNetDevice()->GetQueue()->Dequeue ();
          NS_ASSERT (item);
          Ptr<Packet> packet = item->GetPacket ();
+         BleLatencyTag latencyTag;
+         bool haveLatencyTag = packet->PeekPacketTag (latencyTag);
+         if (haveLatencyTag)
+           {
+             latencyTag.StampBbDequeue (
+                 static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()));
+             packet->ReplacePacketTag (latencyTag);
+           }
         
          // Check dest address in header and get a link to the address
          BleMacHeader macheader;
@@ -839,7 +871,21 @@ BleDiagEnabled ()
              << " dst=" << destAddr
              << " size=" << packet->GetSize ());
          }
-         NS_LOG_INFO ("Destination addr of current packet: " << destAddr); 
+         NS_LOG_INFO ("Destination addr of current packet: " << destAddr);
+         if (destAddr == Mac16Address ("FF:FF"))
+         {
+           // Connectionless mesh broadcast (advertising bearer): transmit immediately
+           // on the PHY. No ACL link / connection event. Only the mesh baseline sends
+           // FF:FF data, so connection-oriented systems never reach this branch.
+           if (haveLatencyTag)
+             {
+               latencyTag.StampLmEnqueue (
+                   static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()));
+               packet->ReplacePacketTag (latencyTag);
+             }
+           BroadcastViaPhy (packet, 8);
+           continue;
+         }
          bool linkExists = LinkExists (destAddr);
          if (!linkExists)
          {
@@ -891,6 +937,13 @@ BleDiagEnabled ()
                    fmh.SetDestAddr (macHdr.GetDestAddr ());
                    fmh.SetProtocol (macHdr.GetProtocol () | BLE_FRAG_PROTO_BIT);
                    fragPkt->AddHeader (fmh);
+                   if (haveLatencyTag)
+                     {
+                       BleLatencyTag fragLatency = latencyTag;
+                       fragLatency.StampLmEnqueue (
+                           static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()));
+                       fragPkt->AddPacketTag (fragLatency);
+                     }
 
                    Ptr<QueueItem> fragItem = Create<QueueItem> (fragPkt);
                    bool ok = activeLinkManager->GetQueue ()->Enqueue (fragItem);
@@ -907,6 +960,12 @@ BleDiagEnabled ()
              }
            else
              {
+               if (haveLatencyTag)
+                 {
+                   latencyTag.StampLmEnqueue (
+                       static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()));
+                   packet->ReplacePacketTag (latencyTag);
+                 }
                bool enqOk = activeLinkManager->GetQueue ()->Enqueue (item);
                if (!enqOk)
                  {

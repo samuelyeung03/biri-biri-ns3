@@ -27,6 +27,7 @@
 #include <ns3/ble-net-device.h>
 #include <ns3/ble-bb-manager.h>
 #include <ns3/ble-mac-header.h>
+#include <ns3/ble-latency-tag.h>
 #include <ns3/object.h>
 #include <ns3/spectrum-phy.h>
 #include <ns3/net-device.h>
@@ -72,6 +73,22 @@ BleDiagEnabled ()
 				               BooleanValue (true),
 				               MakeBooleanAccessor (&BlePhy::m_enableErrorModel),
 				               MakeBooleanChecker ())
+				.AddAttribute ("CoChanRejection",
+				               "Co-channel rejection ratio (linear power ratio; 12.6 ~= 11 dB). "
+				               "Shared capture threshold applied identically to every system's "
+				               "StartRx collision resolution, so cross-system comparisons are "
+				               "channel-fair and the capture threshold can be swept.",
+				               DoubleValue (12.6),
+				               MakeDoubleAccessor (&BlePhy::m_coChanRejection),
+				               MakeDoubleChecker<double> (1.0))
+				.AddAttribute ("ConnectionlessRx",
+				               "Accept broadcast (FF:FF) PDUs from any in-range neighbor without "
+				               "an ACL link (models the Bluetooth Mesh advertising bearer). "
+				               "Default false: connection-oriented systems keep the strict "
+				               "per-link RX admission filter.",
+				               BooleanValue (false),
+				               MakeBooleanAccessor (&BlePhy::m_connectionlessRx),
+				               MakeBooleanChecker ())
 				.AddAttribute ("PhyMode",
 				               "BLE PHY mode: 0=1M, 1=2M, 2=CodedS8, 3=CodedS2",
 				               EnumValue (BlePhy::PHY_1M),
@@ -99,6 +116,8 @@ BleDiagEnabled ()
 		m_channel = nullptr;
 		m_netDevice = nullptr;
 		m_enableErrorModel = true;
+		m_coChanRejection = 12.6;   // 11 dB co-channel capture; overridable via attribute
+		m_connectionlessRx = false; // strict per-link RX admission unless enabled for mesh
 		m_random=CreateObject<UniformRandomVariable> ();
 		m_channelSelector=CreateObject<UniformRandomVariable> ();
 		m_random->SetAttribute ("Min",DoubleValue(0.0));
@@ -304,6 +323,16 @@ BleDiagEnabled ()
                 //   2M PHY: preamble(2B) + AA(4B) + PDU_hdr(2B) + payload + CRC(3B) = +11B
                 //   Coded : same fixed overhead as 1M (FEC applied to PDU+CRC only)
 	                txParams->duration = GetTxDurationForBytes (packet->GetSize ());
+                {
+                  BleLatencyTag latencyTag;
+                  if (packet->PeekPacketTag (latencyTag))
+                  {
+                    latencyTag.StampPhyTxStart (
+                        static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()),
+                        static_cast<uint32_t> (txParams->duration.GetMicroSeconds ()));
+                    packet->ReplacePacketTag (latencyTag);
+                  }
+                }
 				txParams->packet = packet;
 				txParams->txPhy = GetObject<SpectrumPhy> ();
                 SetTxPowerSpectralDensity(m_channelIndex,m_power);
@@ -384,7 +413,14 @@ BleDiagEnabled ()
 			      {
 			        promote = true;
 			      }
-			      if (promote)
+			      if (!promote && m_connectionlessRx
+				          && bmhPeek.GetDestAddr() == Mac16Address("FF:FF"))
+				      {
+				        // Connectionless (mesh advertising-bearer) RX: accept a broadcast
+				        // PDU from any in-range neighbor even without an ACL link.
+				        promote = true;
+				      }
+				      if (promote)
 			      {
 			        m_currentState = RX_BUSY;
 			        rxReady = true;
@@ -407,6 +443,15 @@ BleDiagEnabled ()
 				*m_receivingPower += *params->psd;
 				//m_ReceptionStart();
 				if (sfParams != nullptr){
+					{
+						BleLatencyTag latencyTag;
+						if (sfParams->packet->PeekPacketTag (latencyTag))
+						{
+							latencyTag.StampPhyRxStart (
+								static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()));
+							sfParams->packet->ReplacePacketTag (latencyTag);
+						}
+					}
 					if (BleDiagEnabled ())
 					{
 						NS_LOG_UNCOND ("BLE_DIAG PHY_RX_START t=" << Simulator::Now ().GetSeconds ()
@@ -433,10 +478,11 @@ BleDiagEnabled ()
 						for (auto &it : m_params)
 						{
 							if (it->GetChannel() == channel){
-                                // Co-channel rejection:
+                                // Co-channel rejection (shared attribute so every
+                                // system uses the same capture threshold):
                                 // 6 dB ==> 4.0
                                 // 11 dB ==> 12.6
-                                double ccrejection = 12.6;
+                                double ccrejection = m_coChanRejection;
 
 								//if there is a collision, 
                                 //  No problem if 6dB power difference, 
@@ -508,6 +554,15 @@ BleDiagEnabled ()
 			//if(m_random->GetValue()>=per)
 			if(params->GetBer()<1)
 			{
+				{
+					BleLatencyTag latencyTag;
+					if (params->packet->PeekPacketTag (latencyTag))
+					{
+						latencyTag.StampPhyRxEnd (
+							static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()));
+						params->packet->ReplacePacketTag (latencyTag);
+					}
+				}
 				//no packet error
 				if (BleDiagEnabled ())
 				{

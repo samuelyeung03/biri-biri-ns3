@@ -1,0 +1,4 @@
+channel,slug,label,family,workload,seeds,throughputKbps_mean,throughputKbps_ci95,pdr_mean,pdr_ci95,pdr_min,owdP99_mean,owdP99_ci95,deliverySeeds,rtcSuccessSeeds,linkDrops_mean,avgHops_mean,owdLe150GenPct_mean
+ideal,calib_ipv6_75ms,Calib: IPv6-over-BLE 75 ms, 39 B, 1 pkt/s,static-ipv6,calib,1,0.312,0.0,100.0,0.0,100.0,201.7,0.0,1,0,6,3.0,0.0
+ideal,calib_mesh_sar,Calib: Mesh flood 5% relays, 39 B, 1 pkt/s, SAR,mesh,calib,1,0.0,0.0,0.0,0.0,0.0,nan,nan,0,0,0,nan,0.0
+ideal,calib_mtg_i65r85,Calib: MtG 65-85 ms, 39 B, 1 pkt/s,static-mtg,calib,1,0.312,0.0,100.0,0.0,100.0,584.2,0.0,1,0,1,3.0,20.0

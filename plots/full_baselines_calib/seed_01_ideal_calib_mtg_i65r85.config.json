@@ -1,0 +1,41 @@
+{
+  "slug": "calib_mtg_i65r85",
+  "seed": 1,
+  "channel": "ideal",
+  "sim_time": 40.0,
+  "argv": [
+    "scratch/my-ble-test",
+    "--routing=4",
+    "--phyMode=2M",
+    "--nNodes=50",
+    "--noLoss=true",
+    "--maxPeers=6",
+    "--packetSize=39",
+    "--simTime=40",
+    "--dataStartTime=3.0",
+    "--sourceStopMargin=2.0",
+    "--area=100",
+    "--linkRange=50",
+    "--relayMove=false",
+    "--RngRun=1",
+    "--anim=false",
+    "--linkTimeout=1120",
+    "--connInterval=60",
+    "--txWindowMs=5.0",
+    "--saturate=false",
+    "--biri-biri=false",
+    "--postRouteCi=0",
+    "--fastIso=false",
+    "--ciPolicy=random",
+    "--ciMin=52",
+    "--ciMax=68",
+    "--srcIntervalMs=1000"
+  ],
+  "assumptions": {
+    "symmetric_channel": "all systems share the PHY + CoChanRejection capture; channel realism (ideal/lossy) is the IV",
+    "symmetric_supervision_timeout_ms": 1120,
+    "mesh_sar": 0,
+    "mesh_relay_fraction": null,
+    "note": "PHY error model uncalibrated; lossy channel is a sensitivity axis, not a calibrated RF result"
+  }
+}

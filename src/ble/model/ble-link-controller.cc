@@ -24,6 +24,7 @@
 #include "ns3/ble-bb-manager.h"
 #include "ns3/ble-link-manager.h"
 #include "ns3/ble-phy.h"
+#include "ns3/ble-latency-tag.h"
 #include "ns3/log.h"
 #include "ns3/ble-mac-header.h"
 #include <ns3/simulator.h>
@@ -291,6 +292,15 @@ BleDiagEnabled ()
           << " dst=" << bmh.GetDestAddr ()
           << " size=" << lm->GetCurrentPacket ()->GetSize ());
       }
+      {
+        BleLatencyTag latencyTag;
+        if (lm->GetCurrentPacket ()->PeekPacketTag (latencyTag))
+        {
+          latencyTag.StampLcTxRequest (
+              static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()));
+          lm->GetCurrentPacket ()->ReplacePacketTag (latencyTag);
+        }
+      }
       
       if (StartTransmission (lm->GetCurrentPacket()->Copy(), false)) 
       {
@@ -305,10 +315,30 @@ BleDiagEnabled ()
   // Checks if a received packet is arrived correctly or 
   // needs an acknowledgement and also sends this acknowledgement
   void
-    BleLinkController::CheckReceivedAckPacket (Ptr<Packet> packet, 
-        bool receptionError) 
+    BleLinkController::CheckReceivedAckPacket (Ptr<Packet> packet,
+        bool receptionError)
     {
       NS_LOG_FUNCTION (this);
+      // Connectionless (Bluetooth Mesh advertising-bearer) reception: a node with NO
+      // link managers at all (pure connectionless mesh node) still delivers a good
+      // broadcast/own-addressed PDU up to the NetDevice. Gated on an empty link-manager
+      // set so connection-oriented nodes (which always have >=1 link manager) are never
+      // affected, even when their active-LM pointer is momentarily null between CEs.
+      if (this->GetBBManager()->GetActiveLinkManager() == nullptr &&
+          this->GetBBManager()->GetAllLinkManagers().empty())
+      {
+        if (!receptionError)
+        {
+          BleMacHeader bmh;
+          packet->PeekHeader(bmh);
+          if (bmh.GetDestAddr() == Mac16Address("FF:FF") ||
+              bmh.GetDestAddr() == this->GetNetDevice()->GetAddress16())
+          {
+            m_ackChecked (packet);
+          }
+        }
+        return;
+      }
       if (this->GetBBManager()->GetActiveLinkManager() != nullptr)
       {
       if (receptionError) // Error during packet reception,

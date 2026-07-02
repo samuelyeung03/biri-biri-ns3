@@ -1,0 +1,38 @@
+{
+  "slug": "mesh_flood_allrelay_sar",
+  "seed": 2,
+  "channel": "ideal",
+  "sim_time": 30.0,
+  "argv": [
+    "scratch/my-ble-test",
+    "--routing=5",
+    "--phyMode=2M",
+    "--nNodes=50",
+    "--noLoss=true",
+    "--maxPeers=6",
+    "--packetSize=200",
+    "--simTime=30",
+    "--dataStartTime=3.0",
+    "--sourceStopMargin=2.0",
+    "--area=100",
+    "--linkRange=50",
+    "--relayMove=false",
+    "--RngRun=2",
+    "--anim=false",
+    "--linkTimeout=4000",
+    "--connInterval=80",
+    "--meshRelayFraction=1.0",
+    "--meshSegPayload=12",
+    "--meshTxCount=1",
+    "--meshTtl=10",
+    "--srcIntervalMs=100",
+    "--saturate=false"
+  ],
+  "assumptions": {
+    "symmetric_channel": "all systems share the PHY + CoChanRejection capture; channel realism (ideal/lossy) is the IV",
+    "symmetric_supervision_timeout_ms": 4000,
+    "mesh_sar": 12,
+    "mesh_relay_fraction": 1.0,
+    "note": "PHY error model uncalibrated; lossy channel is a sensitivity axis, not a calibrated RF result"
+  }
+}

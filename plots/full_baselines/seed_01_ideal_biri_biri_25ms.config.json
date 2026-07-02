@@ -1,0 +1,38 @@
+{
+  "slug": "biri_biri_25ms",
+  "seed": 1,
+  "channel": "ideal",
+  "sim_time": 30.0,
+  "argv": [
+    "scratch/my-ble-test",
+    "--routing=1",
+    "--phyMode=2M",
+    "--nNodes=50",
+    "--noLoss=true",
+    "--maxPeers=6",
+    "--packetSize=200",
+    "--simTime=30",
+    "--dataStartTime=3.0",
+    "--sourceStopMargin=2.0",
+    "--area=100",
+    "--linkRange=50",
+    "--relayMove=false",
+    "--RngRun=1",
+    "--anim=false",
+    "--linkTimeout=4000",
+    "--connInterval=200",
+    "--txWindowMs=5.0",
+    "--saturate=true",
+    "--biri-biri=true",
+    "--postRouteCi=20",
+    "--fastIso=true",
+    "--ciPolicy=static"
+  ],
+  "assumptions": {
+    "symmetric_channel": "all systems share the PHY + CoChanRejection capture; channel realism (ideal/lossy) is the IV",
+    "symmetric_supervision_timeout_ms": 4000,
+    "mesh_sar": 0,
+    "mesh_relay_fraction": null,
+    "note": "PHY error model uncalibrated; lossy channel is a sensitivity axis, not a calibrated RF result"
+  }
+}

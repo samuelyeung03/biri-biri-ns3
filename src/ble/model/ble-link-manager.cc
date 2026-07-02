@@ -26,6 +26,7 @@
 #include <ns3/ble-net-device.h>
 #include <ns3/ble-link-controller.h>
 #include <ns3/ble-mac-header.h>
+#include <ns3/ble-latency-tag.h>
 #include <ns3/mac16-address.h>
 #include <ns3/queue.h>
 #include <ns3/drop-tail-queue.h>
@@ -1021,6 +1022,11 @@ namespace ns3 {
 	     BleLinkManager::SendNextPacket()
      {
        NS_LOG_FUNCTION (this);
+       // A SendNextPacket event scheduled T_IFS before this link was torn down
+       // (supervision timeout / DropLink) must not run on the dead link: its
+       // associated link/peer LM has been removed and touching them is a
+       // use-after-free. DropLink sets m_linkDropDone; bail out here.
+       if (m_linkDropDone) return;
        NS_ASSERT (this->GetState() != SCANNER ); // A scanner cannot send data.
 
        bool readyForNewData;
@@ -1058,6 +1064,25 @@ namespace ns3 {
                    << m_queue->GetCurrentSize());
                Ptr<Packet> packet = item->GetPacket();
                packet->RemoveHeader(bmh1);
+               {
+                 BleLatencyTag latencyTag;
+                 if (packet->PeekPacketTag (latencyTag))
+                 {
+                   uint32_t nodeId = 0;
+                   if (GetBBManager () != nullptr &&
+                       GetBBManager ()->GetNetDevice () != nullptr &&
+                       GetBBManager ()->GetNetDevice ()->GetNode () != nullptr)
+                     {
+                       nodeId = GetBBManager ()->GetNetDevice ()->GetNode ()->GetId ();
+                     }
+                   latencyTag.StampLmDequeue (
+                       static_cast<uint32_t> (m_lastTransmitWindowTime.GetMicroSeconds ()),
+                       static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()),
+                       nodeId,
+                       static_cast<uint32_t> (GetExpectedRole ()));
+                   packet->ReplacePacketTag (latencyTag);
+                 }
+               }
 
 
                if (this->GetState() == ADVERTISER)
@@ -1150,9 +1175,9 @@ namespace ns3 {
                  << bmh3.GetSrcAddr() << " Dest address for current packet: " 
                  << bmh3.GetDestAddr()); 
              Simulator::ScheduleNow(
-                     &BleLinkController::StartPacketTransmission, 
+                     &BleLinkController::StartPacketTransmission,
                      this->GetBBManager()->GetLinkController(),
-                     this);
+                     Ptr<BleLinkManager>(this));
            }
            if (this->GetState() == ADVERTISER)
            {
@@ -1313,7 +1338,7 @@ namespace ns3 {
            Simulator::ScheduleNow(
                &BleLinkController::PrepareForReception,
                this->GetBBManager()->GetLinkController(),
-               this);
+               Ptr<BleLinkManager>(this));
 
          }
          else if (expectedRole == CONNECTIONLESS_ROLE )
@@ -1334,7 +1359,7 @@ namespace ns3 {
              Simulator::ScheduleNow(
                &BleLinkController::PrepareForReception,
                this->GetBBManager()->GetLinkController(),
-               this);
+               Ptr<BleLinkManager>(this));
              }
              if (m_advSleepCounter == m_advSleepMax)
              {

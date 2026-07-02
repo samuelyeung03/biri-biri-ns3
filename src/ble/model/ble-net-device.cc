@@ -36,6 +36,7 @@
 #include "ns3/channel.h"
 #include "ns3/trace-source-accessor.h"
 #include "ns3/generic-phy.h"
+#include "ns3/ble-latency-tag.h"
 
 #include "ble-mac-header.h"
 #include "ble-bb-manager.h"
@@ -456,6 +457,15 @@ BleDiagEnabled ()
       header.SetDestAddr(dest16);
       header.SetProtocol(protocolNumber);
       packet->AddHeader (header);
+      {
+        BleLatencyTag latencyTag;
+        if (packet->PeekPacketTag (latencyTag))
+        {
+          latencyTag.StampNetDeviceEnqueue (
+              static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()));
+          packet->ReplacePacketTag (latencyTag);
+        }
+      }
 			if (BleDiagEnabled ())
 			{
 				NS_LOG_UNCOND ("BLE_DIAG ND_SEND t=" << Simulator::Now ().GetSeconds ()
@@ -610,6 +620,29 @@ BleDiagEnabled ()
 			}
 
 			NS_LOG_LOGIC ("packet type = " << packetType );
+            {
+              BleLatencyTag latencyTag;
+              if (packet->PeekPacketTag (latencyTag))
+              {
+                uint32_t nodeId = 0;
+                if (GetNode () != nullptr)
+                {
+                  nodeId = GetNode ()->GetId ();
+                }
+                uint32_t rxRole = 0;
+                if (GetBBManager () != nullptr &&
+                    GetBBManager ()->GetActiveLinkManager () != nullptr)
+                {
+                  rxRole = static_cast<uint32_t> (
+                      GetBBManager ()->GetActiveLinkManager ()->GetExpectedRole ());
+                }
+                latencyTag.StampMacRx (
+                    static_cast<uint32_t> (Simulator::Now ().GetMicroSeconds ()),
+                    nodeId,
+                    rxRole);
+                packet->ReplacePacketTag (latencyTag);
+              }
+            }
 						if (BleDiagEnabled ())
 						{
 							NS_LOG_UNCOND ("BLE_DIAG ND_RX_OK t=" << Simulator::Now ().GetSeconds ()
@@ -700,6 +733,11 @@ BleDiagEnabled ()
                     Ptr<Packet> reassembled = Create<Packet> ();
                     for (uint8_t i = 0; i < buf.total; ++i)
                         reassembled->AddAtEnd (buf.fragments[i]);
+                    BleLatencyTag latencyTag;
+                    if (buf.fragments[0] && buf.fragments[0]->PeekPacketTag (latencyTag))
+                    {
+                        reassembled->AddPacketTag (latencyTag);
+                    }
                     m_fragBufs.erase (key);
 
                     packet_copy = reassembled;

@@ -246,6 +246,15 @@ private:
  Ptr<SpectrumValue> m_receivingPower; //all the power at the receiving antenna
  Ptr<BleErrorModel> m_errorModel; // error model for this device
  bool m_enableErrorModel; // if false, UpdateBer() is skipped → 0 bit errors
+ double m_coChanRejection; // co-channel rejection ratio (linear power; 12.6 ≈ 11 dB).
+                           // Shared capture threshold used by the StartRx collision
+                           // resolution — one attribute for every system, so cross-system
+                           // comparisons (Mesh flood / MtG / IPv6-over-BLE / biri-biri) are
+                           // channel-fair and the capture threshold is sweepable.
+ bool m_connectionlessRx;  // if true, accept broadcast (FF:FF) PDUs from any in-range
+                           // neighbor without an ACL link — models the Bluetooth Mesh
+                           // advertising bearer. Default false so connection-oriented
+                           // systems keep the strict per-link RX admission filter.
  Ptr<UniformRandomVariable> m_random; //determines whether received package 
                                       //is lost are not
  Ptr<UniformRandomVariable> m_channelSelector; //selects the channel

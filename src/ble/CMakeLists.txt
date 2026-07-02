@@ -17,6 +17,7 @@ build_lib(
 		model/ble-scheduler.cc
 		model/ble-att-header.cc
 		model/ble-l2cap-header.cc
+		model/ble-latency-tag.cc
 		helper/ble-helper.cc
 		helper/ble-hci-helper.cc
 	HEADER_FILES
@@ -38,6 +39,7 @@ build_lib(
 		model/ble-scheduler.h
 		model/ble-att-header.h
 		model/ble-l2cap-header.h
+		model/ble-latency-tag.h
 		helper/ble-helper.h
 		helper/ble-hci-helper.h
 	TEST_SOURCES

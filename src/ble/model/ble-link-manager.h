@@ -258,6 +258,21 @@ namespace ns3 {
       bool GetOnePacketSend (void) { return m_onePacketSend; }
       void SetOnePacketSend (bool v) { m_onePacketSend = v; }
       Role GetExpectedRole (void) { return expectedRole; }
+      // Experiment-only knob: flip an already-created link's local role when a
+      // BiriBiri highway is formed. This does not model the BLE LL procedure;
+      // it lets us isolate the performance value of a role-correct highway.
+      void SetExpectedRoleForExperiment (Role role)
+      {
+        expectedRole = role;
+        if (role == MASTER_ROLE)
+          {
+            SetState (MASTER);
+          }
+        else if (role == SLAVE_ROLE)
+          {
+            SetState (SLAVE);
+          }
+      }
 
       /*
        * If true: SLAVE will answer so the connection is not lost

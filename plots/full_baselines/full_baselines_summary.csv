@@ -1,0 +1,9 @@
+channel,slug,label,family,workload,seeds,throughputKbps_mean,throughputKbps_ci95,pdr_mean,pdr_ci95,pdr_min,owdP99_mean,owdP99_ci95,deliverySeeds,rtcSuccessSeeds,linkDrops_mean,avgHops_mean,owdLe150GenPct_mean
+ideal,biri_biri_25ms,Biri-Biri scheduled highway (25 ms path CI),biri-biri,media,2,491.00800000000004,0.12543999999998617,95.94999999999999,0.2939999999999972,95.8,3467.15,79.67400000000018,2,0,82,4.5,1.6147927323396565
+ideal,ipv6_ble_100ms,IPv6-over-BLE static CI 100 ms (static tree),static-ipv6,media,2,8.736,17.12256,9.05,17.738,0.0,18593.8,0.0,1,0,20.5,3.0,0.0
+ideal,ipv6_ble_50ms,IPv6-over-BLE static CI 50 ms (static tree),static-ipv6,media,2,17.536,34.37056,18.25,35.769999999999996,0.0,18196.8,0.0,1,0,357.5,3.0,0.033288948069241014
+ideal,ipv6_ble_75ms,IPv6-over-BLE static CI 75 ms (static tree),static-ipv6,media,2,43.67999999999999,39.95263999999999,68.2,62.327999999999996,36.4,9218.2,17649.8,2,0,16.5,3.0,16.633366633366634
+ideal,mesh_flood_allrelay_sar,Bluetooth Mesh flood, all-relay (stress), SAR,mesh,media,2,0.352,0.18815999999999997,2.2,1.1759999999999995,1.6,359.1,4.115999999999988,2,0,0,5.0,0.0
+ideal,mesh_flood_relay05_sar,Bluetooth Mesh flood, 5% relays, SAR,mesh,media,2,0.0,0.0,0.0,0.0,0.0,nan,nan,0,0,0,nan,0.0
+ideal,mtg_i50r100,Mind-the-Gap randomized CI 50-100 ms (static tree),static-mtg,media,2,21.375999999999998,18.188799999999997,36.25,24.402,23.8,18293.9,6150.283999999999,2,0,0.5,3.0,0.0
+ideal,mtg_i65r85,Mind-the-Gap randomized CI 65-85 ms (static tree),static-mtg,media,2,0.128,0.0,100.0,0.0,100.0,418.79999999999995,215.5999999999999,2,0,0.5,3.0,0.0
